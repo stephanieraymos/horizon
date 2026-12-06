@@ -70,11 +70,15 @@ struct BlockMenuItems: View {
 
         Divider()
 
-        Menu {
-            ForEach(ContentBlockType.allCases) { t in
-                Button(t.label, systemImage: t.icon) { setType(t) }
-            }
-        } label: { Label("Turn Into", systemImage: "arrow.triangle.2.circlepath") }
+        // A block from another app is read-only here: turning it into a Horizon
+        // type would strand its payload (children, table, …) out of sight.
+        if block.type != .unsupported {
+            Menu {
+                ForEach(ContentBlockType.allCases) { t in
+                    Button(t.label, systemImage: t.icon) { setType(t) }
+                }
+            } label: { Label("Turn Into", systemImage: "arrow.triangle.2.circlepath") }
+        }
 
         if block.type.supportsTextStyle {
             Button { RichTextActive.shared.apply(.bold) } label: {
@@ -164,11 +168,13 @@ struct BlockFormatBar: View {
             }
         } label: { Image(systemName: "plus.square") }
         Menu {
-            Menu {
-                ForEach(ContentBlockType.allCases) { t in
-                    Button(t.label, systemImage: t.icon) { setType(t) }
-                }
-            } label: { Label("Turn Into", systemImage: "arrow.triangle.2.circlepath") }
+            if block.type != .unsupported {
+                Menu {
+                    ForEach(ContentBlockType.allCases) { t in
+                        Button(t.label, systemImage: t.icon) { setType(t) }
+                    }
+                } label: { Label("Turn Into", systemImage: "arrow.triangle.2.circlepath") }
+            }
             Button("Duplicate", systemImage: "plus.square.on.square") { onDuplicate() }
             Button("Delete", systemImage: "trash", role: .destructive) { onDelete() }
         } label: { Image(systemName: "ellipsis.circle") }

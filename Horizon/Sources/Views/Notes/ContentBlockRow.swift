@@ -89,7 +89,7 @@ struct ContentBlockRow: View {
         RichTextEditor(
             runs: runsBinding, placeholder: placeholder, config: config,
             blockID: block.id, focusRequest: $focusRequest,
-            onPlainChange: { plain in smart(plain) }
+            onPlainChange: { old, new in smart(old, new) }
         )
     }
 
@@ -289,6 +289,9 @@ struct ContentBlockRow: View {
                 .frame(height: 1)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
+
+        case .unsupported:
+            UnsupportedBlockView(block: block)
         }
     }
 
@@ -321,73 +324,47 @@ struct ContentBlockRow: View {
     }
 
     private func convert(to type: ContentBlockType) {
-        block.type = type
-        block.text = nil
-        block.runs = nil
-        if type == .todo { block.checked = false }
+        block = BlockSmartEdit.converted(block, runs: runsBinding.wrappedValue, to: type)
         slashQuery = nil
         if type == .divider { onInsertAfter(block.id, ContentBlock(type: .text)) }
     }
 
     /// Slash commands, markdown shortcuts, and Enter-to-new-block.
-    private func smart(_ new: String) {
+    /// `old` is the block's text before this edit, `new` after it. Runs are
+    /// sliced, never rebuilt from plain text (see `BlockSmartEdit`).
+    private func smart(_ old: String, _ new: String) {
         // "/" opens the block menu (filtered by what follows).
         if new.hasPrefix("/") { slashQuery = String(new.dropFirst()).lowercased(); return }
         if slashQuery != nil { slashQuery = nil }
 
+        // The binding already holds this edit's runs; if they somehow don't
+        // match the text, fall back to the plain text rather than mis-slice.
+        let current = runsBinding.wrappedValue
+        let runs = current.plainText == new ? current : (new.isEmpty ? [] : [RichRun(text: new)])
+
         // Enter splits the block: text before stays, text after becomes a new
         // block. Lists/to-dos continue the same type; an empty item + Enter ends
-        // the list (converts the empty item to plain text).
-        if let nl = new.firstIndex(of: "\n") {
-            let head = String(new[..<nl])
-            let tail = String(new[new.index(after: nl)...])
-            let isListy = block.type == .bullet || block.type == .numbered || block.type == .todo
-            if isListy && head.isEmpty && tail.isEmpty {
-                block.type = .text          // exit the list
-                block.runs = nil
-                return
+        // the list (converts the empty item to plain text). Only a newline she
+        // just typed splits; ones already in the block stay.
+        if let nl = BlockSmartEdit.typedNewlineOffset(old: old, new: new) {
+            switch BlockSmartEdit.pressReturn(block, runs: runs, at: nl) {
+            case .exitList(let b):
+                block = b
+            case let .split(b, inserted):
+                block = b
+                onInsertAfter(block.id, inserted)
             }
-            block.text = head.isEmpty ? nil : head
-            block.runs = nil
-            var nb = ContentBlock(type: isListy ? block.type : .text)
-            if nb.type == .todo { nb.checked = false }
-            nb.text = tail.isEmpty ? nil : tail
-            onInsertAfter(block.id, nb)
             return
         }
 
         // Markdown prefixes (only from a plain text block).
         guard block.type == .text else { return }
-        func set(_ t: ContentBlockType, strip: Int) {
-            block.type = t
-            if t == .todo { block.checked = false }
-            block.text = String(new.dropFirst(strip))
-            block.runs = nil
-        }
-        if new.hasPrefix("### ")        { set(.heading, strip: 4) }
-        else if new.hasPrefix("## ")     { set(.heading, strip: 3) }
-        else if new.hasPrefix("# ")      { set(.heading, strip: 2) }
-        else if new.hasPrefix("- [ ] ")  { set(.todo, strip: 6) }
-        else if new.hasPrefix("[ ] ")    { set(.todo, strip: 4) }
-        else if new.hasPrefix("[] ")     { set(.todo, strip: 3) }
-        else if new.hasPrefix("- ")      { set(.bullet, strip: 2) }
-        else if new.hasPrefix("* ")      { set(.bullet, strip: 2) }
-        else if new.hasPrefix("```")     { set(.code, strip: 3) }
-        else if let n = numberedPrefix(new) { set(.numbered, strip: n) }
-        else if new == "---" || new == "--- " {
+        if let s = BlockSmartEdit.newShortcut(old: old, new: new) {
+            block = BlockSmartEdit.applyingShortcut(block, runs: runs, type: s.type, strip: s.strip)
+        } else if new == "---" || new == "--- " {
             block.type = .divider; block.text = nil; block.runs = nil
             onInsertAfter(block.id, ContentBlock(type: .text))
         }
-    }
-
-    /// Length of a leading "N. " numbered-list marker, or nil if absent.
-    private func numberedPrefix(_ s: String) -> Int? {
-        guard let dot = s.firstIndex(of: ".") else { return nil }
-        let digits = s[s.startIndex..<dot]
-        guard !digits.isEmpty, digits.allSatisfy(\.isNumber) else { return nil }
-        let after = s.index(after: dot)
-        guard after < s.endIndex, s[after] == " " else { return nil }
-        return s.distance(from: s.startIndex, to: after) + 1
     }
 
     // MARK: - Actions
@@ -524,5 +501,42 @@ private struct ImageBlockView: View {
         } catch {
             errorText = "Upload failed: \(error.localizedDescription)"
         }
+    }
+}
+
+/// A block another app wrote that Horizon can't edit (Carousel's quote, callout,
+/// toggle, table, bookmark, or anything newer). Read-only: its text if it has
+/// any, and a note saying where to edit it. Its data is never touched here, so
+/// it is saved back exactly as it came.
+private struct UnsupportedBlockView: View {
+    let block: ContentBlock
+
+    private var kindName: String {
+        let raw = block.rawType ?? ""
+        return raw.isEmpty ? "Block" : raw.prefix(1).uppercased() + raw.dropFirst()
+    }
+
+    private var preview: String? {
+        let runs = block.runs?.plainText
+        let t = (block.text ?? runs ?? block.label ?? block.value)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return t?.isEmpty == false ? t : nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let preview {
+                Text(preview).font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Label("\(kindName) · edit in Carousel", systemImage: ContentBlockType.unsupported.icon)
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.systemFill6, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(Theme.Colors.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityElement(children: .combine)
     }
 }

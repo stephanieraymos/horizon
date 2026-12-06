@@ -36,12 +36,20 @@ enum DemoMode {
                          birthday: born(nextBirthdayIn: 45, turning: 72), householdType: "extended"),
         ]
 
-        let maui = Trip(familyID: familyID, name: "Maui", kind: .trip, destination: "Kaanapali, Maui",
+        var maui = Trip(familyID: familyID, name: "Maui", kind: .trip, destination: "Kaanapali, Maui",
                         departDate: day(12), returnDate: day(19),
                         travelers: ["Stephanie", "Alex", "Oliver"],
                         // A cover so the Change / Reframe pills render. It won't load
                         // signed out; the pills only need the URL to be set.
                         coverPhotoURL: "demo/maui.jpg", status: .booked)
+        // Notes as Carousel writes them (a linked run, a block Horizon can't
+        // edit), so Return on a linked line and the unsaved-changes guard can be
+        // tried without signing in.
+        maui.notesContent = try? JSONDecoder().decode([ContentBlock].self, from: Data("""
+            [{"id":"6F1C2E2A-1B7E-4B2B-9C3E-0A1B2C3D4F01","type":"text","text":"Ask about the club level soon","runs":[{"text":"Ask about ","bold":true},\
+            {"text":"the club level","link":"https://example.com"},{"text":" soon"}]},
+            {"id":"6F1C2E2A-1B7E-4B2B-9C3E-0A1B2C3D4F02","type":"callout","emoji":"💡","text":"Deposit due Friday"}]
+            """.utf8))
         trips.trips = [
             maui,
             Trip(familyID: familyID, name: "Tahoe weekend", kind: .trip, destination: "South Lake Tahoe",

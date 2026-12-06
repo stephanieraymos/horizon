@@ -291,14 +291,92 @@ final class TripsStore {
         }
     }
 
+    /// Server access for the guarded notes save; swapped for a fake in tests.
+    var notesIO: TripNotesIO = .live
+
+    /// Reads the notes and `updated_at` fresh from the server (the editor calls
+    /// this on open, so it never edits a stale cached copy) and stores them on
+    /// the trip. Throws when the row can't be read.
+    func refreshTripNotes(tripID: UUID) async throws -> TripNotesServerCopy {
+        #if DEBUG
+        if DemoMode.isActive, let t = trips.first(where: { $0.id == tripID }) {
+            return TripNotesServerCopy(notes: t.notesContent, unreadable: t.notesUnreadable, token: t.updatedAtToken ?? "demo")
+        }
+        #endif
+        guard let copy = try await notesIO.read(tripID) else { throw TripNotesLoadError() }
+        applyServerNotes(copy, to: tripID)
+        return copy
+    }
+
+    private func applyServerNotes(_ copy: TripNotesServerCopy, to tripID: UUID) {
+        guard let i = trips.firstIndex(where: { $0.id == tripID }) else { return }
+        trips[i].notesContent = copy.notes
+        trips[i].notesUnreadable = copy.unreadable
+        trips[i].updatedAtToken = copy.token
+    }
+
     /// Saves just the rich-text notes column, so a full trip upsert can't clobber it.
-    func saveTripNotes(tripID: UUID, blocks: [ContentBlock]) async {
-        struct Payload: Encodable { let notes_content: [ContentBlock] }
-        do {
-            try await supabase.from("fam_trips")
-                .update(Payload(notes_content: blocks)).eq("id", value: tripID).execute()
+    /// Carousel edits the same column, so the write is conditional on the
+    /// `updated_at` this copy was loaded with (`token`). If the row moved:
+    /// - only another column changed (server notes still equal `base`) → retry on
+    ///   the new token;
+    /// - the notes changed → `.conflict`, nothing written, so the editor keeps her text.
+    /// With no base (empty or absent notes) the server copy is checked before the
+    /// first write, and a column Horizon can't read is never written over.
+    func saveTripNotes(tripID: UUID, blocks: [ContentBlock],
+                       base: [ContentBlock]?, token: String?) async -> TripNotesSaveResult {
+        #if DEBUG
+        if DemoMode.isActive {
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].notesContent = blocks }
-        } catch { errorMessage = error.localizedDescription }
+            return .saved(token: token)
+        }
+        #endif
+        let refused = "Only a family admin can change this plan."
+        var token = token
+        var checkFirst = base == nil || token == nil
+        do {
+            for _ in 0..<3 {
+                var missedWrite = false
+                if !checkFirst, let current = token {
+                    if let newToken = try await notesIO.write(tripID, blocks, current) {
+                        if let i = trips.firstIndex(where: { $0.id == tripID }) {
+                            trips[i].notesContent = blocks
+                            trips[i].notesUnreadable = false
+                            trips[i].updatedAtToken = newToken
+                        }
+                        return .saved(token: newToken)
+                    }
+                    // No row came back: the row moved since load, or RLS refused it.
+                    missedWrite = true
+                }
+                checkFirst = false
+                guard let server = try await notesIO.read(tripID) else {
+                    errorMessage = refused
+                    return .failed(refused)
+                }
+                if server.unreadable {
+                    applyServerNotes(server, to: tripID)
+                    errorMessage = TripNotesSync.unreadableMessage
+                    return .failed(TripNotesSync.unreadableMessage)
+                }
+                if !TripNotesSync.sameNotes(server.notes, base) {
+                    applyServerNotes(server, to: tripID)
+                    return .conflict(theirs: server.notes ?? [], token: server.token)
+                }
+                if missedWrite, server.token == token {
+                    // Same version and still no row back: not allowed to write.
+                    errorMessage = refused
+                    return .failed(refused)
+                }
+                token = server.token
+            }
+            let busy = "These notes are being changed elsewhere right now. Try saving again."
+            errorMessage = busy
+            return .failed(busy)
+        } catch {
+            errorMessage = error.localizedDescription
+            return .failed(error.localizedDescription)
+        }
     }
 
     /// Uploads a cover photo and links it to the trip (stores the storage path).

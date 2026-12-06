@@ -11,9 +11,13 @@ typealias PlatformTextView = NSTextView
 /// edits into the binding, reports focus, and applies selection formatting.
 @MainActor
 final class RichTextCoordinator: NSObject {
-    private var runs: Binding<[RichRun]>
+    /// Re-pointed on every updateUIView / updateNSView: `ForEach($blocks)` element
+    /// bindings are index-based, so one captured at init goes stale after an
+    /// insert or delete above and reads/writes another block.
+    var runs: Binding<[RichRun]>
     var config: RichTextConfig
-    var onPlainChange: (String) -> Void
+    /// Called after each edit with the text before and after it.
+    var onPlainChange: (_ old: String, _ new: String) -> Void
     weak var textView: PlatformTextView?
     /// True while the user is mid-edit, so external syncs don't stomp the cursor.
     private(set) var isEditingText = false
@@ -27,7 +31,7 @@ final class RichTextCoordinator: NSObject {
     #endif
 
     init(runs: Binding<[RichRun]>, config: RichTextConfig,
-         onPlainChange: @escaping (String) -> Void) {
+         onPlainChange: @escaping (_ old: String, _ new: String) -> Void) {
         self.runs = runs
         self.config = config
         self.onPlainChange = onPlainChange
@@ -39,11 +43,64 @@ final class RichTextCoordinator: NSObject {
         guard let tv = textView, let storage = tv.storageOpt else { return }
         let attr = RichTextConverter.attributed(runs, baseFont: config.baseFont,
                                                 baseColor: config.baseColor)
-        if storage.string != attr.string {
+        // Compare runs, not just text: a styling-only change from outside (e.g.
+        // "Use Theirs" after a conflict) must replace what's shown, or her old
+        // styling would be saved back. Both sides go through the same
+        // conversion, so an unchanged model never resets the storage.
+        let sameText = storage.string == attr.string
+        if !sameText || RichTextConverter.runs(from: storage, baseColor: config.baseColor)
+                        != RichTextConverter.runs(from: attr, baseColor: config.baseColor) {
+            let selection = selectedRange(tv)
             storage.setAttributedString(attr)
             tv.typingAttributes = baseTypingAttributes()
+            // Styling only: keep the caret/selection where it was.
+            if sameText { setSelectedRange(selection, on: tv) }
         }
         updatePlaceholderVisibility()
+    }
+
+    /// The last value an update pass delivered (index 0, the baseline), then the
+    /// values this coordinator wrote to the binding since, oldest first.
+    private var pendingPushes: [[RichRun]] = []
+
+    private func recordPush(_ value: [RichRun]) {
+        pendingPushes.append(value)
+        // Keep the baseline: an echo of it must still be recognised.
+        if pendingPushes.count > 16 { pendingPushes.remove(at: 1) }
+    }
+
+    /// The first fill (makeUIView / makeNSView): shows `runs` and makes them the
+    /// baseline, so a late echo of them after her first keystroke is skipped.
+    func seed(_ runs: [RichRun]) {
+        setRuns(runs)
+        pendingPushes = [runs]
+    }
+
+    /// The update-pass entry point. A SwiftUI flush can hand updateUIView a value
+    /// this coordinator pushed a keystroke or more ago (the graph lags the
+    /// binding), right before the current one. Resetting the storage to that echo
+    /// clamps the caret, and the current value then lands with the caret one
+    /// place back ("clubdle" typed, "clubled" saved). Skip echoes; apply the rest.
+    /// Echoes arrive in push order, so match the OLDEST equal value: with A, AB, A
+    /// pushed, the first A must not be taken for the latest and make AB "external".
+    func syncFromModel(_ model: [RichRun]) {
+        if let i = pendingPushes.firstIndex(of: model) {
+            let isLatest = i == pendingPushes.count - 1
+            pendingPushes.removeFirst(i)
+            if !isLatest { return }
+        } else {
+            // External change: it becomes the baseline.
+            pendingPushes = [model]
+        }
+        setRuns(model)
+    }
+
+    private func setSelectedRange(_ range: NSRange, on tv: PlatformTextView) {
+        #if os(iOS)
+        tv.selectedRange = range
+        #else
+        tv.setSelectedRange(range)
+        #endif
     }
 
     private func pushModel() {
@@ -52,8 +109,19 @@ final class RichTextCoordinator: NSObject {
         // (which baked dark-mode white into runs and made styled words look like
         // they reverted to no style when a note was reopened).
         let newRuns = RichTextConverter.runs(from: storage, baseColor: config.baseColor)
+        let old = runs.wrappedValue.plainText
         runs.wrappedValue = newRuns
-        onPlainChange(storage.string)
+        let pushed = runs.wrappedValue
+        recordPush(pushed)
+        onPlainChange(old, storage.string)
+        // smart() may have rewritten the block (Return split, shortcut). Reconcile
+        // the text view now: a keystroke before the next update pass would be
+        // diffed against the stale storage.
+        let model = runs.wrappedValue
+        if model != pushed {
+            recordPush(model)
+            setRuns(model)
+        }
     }
 
     /// Updates only the runs binding — no onPlainChange call. Used when applying
@@ -63,6 +131,7 @@ final class RichTextCoordinator: NSObject {
     private func pushRuns() {
         guard let storage = textView?.storageOpt else { return }
         runs.wrappedValue = RichTextConverter.runs(from: storage, baseColor: config.baseColor)
+        recordPush(runs.wrappedValue)
     }
 
     private func baseTypingAttributes() -> [NSAttributedString.Key: Any] {
@@ -182,6 +251,14 @@ extension RichTextCoordinator: UITextViewDelegate {
     func textViewDidEndEditing(_ textView: UITextView) {
         if RichTextActive.shared.handler != nil { RichTextActive.shared.handler = nil }
     }
+    /// UIKit copies the attributes of the character before the caret into the
+    /// typing attributes; drop a run's extras so new words don't join its link
+    /// or strike. Skipped mid-composition (marked text), which a reset upsets.
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard textView.markedTextRange == nil,
+              textView.typingAttributes[.horizonRunExtra] != nil else { return }
+        textView.typingAttributes = RunExtraAttribute.stripped(textView.typingAttributes)
+    }
     func textViewDidChange(_ textView: UITextView) {
         isEditingText = true
         updatePlaceholderVisibility()
@@ -249,6 +326,12 @@ extension RichTextCoordinator: NSTextViewDelegate {
         textView?.invalidateIntrinsicContentSize()
         pushModel()
         isEditingText = false
+    }
+    /// A run's extras never become typing attributes (see the UIKit side).
+    func textView(_ textView: NSTextView,
+                  shouldChangeTypingAttributes oldTypingAttributes: [String: Any],
+                  toAttributes newTypingAttributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        RunExtraAttribute.stripped(newTypingAttributes)
     }
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let tv = textView as? NSTextView else { return }

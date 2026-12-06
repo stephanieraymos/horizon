@@ -17,12 +17,40 @@ struct RichRun: Codable, Hashable {
     var bold: Bool?
     var italic: Bool?
     var color: String?   // hex
+    /// Run attributes Horizon doesn't model (RichBlocks' code, strike, underline,
+    /// bg, link, wiki …), kept so an untouched block round-trips unchanged.
+    var extra: [String: JSONValue] = [:]
 
     init(text: String, bold: Bool? = nil, italic: Bool? = nil, color: String? = nil) {
         self.text = text
         self.bold = bold
         self.italic = italic
         self.color = color
+    }
+
+    private enum CodingKeys: String, CodingKey { case text, bold, italic, color }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let all = try decoder.container(keyedBy: AnyCodingKey.self)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold)
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        for key in all.allKeys where CodingKeys(rawValue: key.stringValue) == nil {
+            extra[key.stringValue] = try all.decode(JSONValue.self, forKey: key)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyCodingKey.self)
+        try c.encode(text, forKey: AnyCodingKey("text"))
+        try c.encodeIfPresent(bold, forKey: AnyCodingKey("bold"))
+        try c.encodeIfPresent(italic, forKey: AnyCodingKey("italic"))
+        try c.encodeIfPresent(color, forKey: AnyCodingKey("color"))
+        for (k, v) in extra where CodingKeys(rawValue: k) == nil {
+            try c.encode(v, forKey: AnyCodingKey(k))
+        }
     }
 }
 
@@ -35,7 +63,8 @@ extension Array where Element == RichRun {
         var out: [RichRun] = []
         for run in self where !run.text.isEmpty {
             if var last = out.last,
-               last.bold == run.bold, last.italic == run.italic, last.color == run.color {
+               last.bold == run.bold, last.italic == run.italic, last.color == run.color,
+               last.extra == run.extra {
                 last.text += run.text
                 out[out.count - 1] = last
             } else {
@@ -43,6 +72,74 @@ extension Array where Element == RichRun {
             }
         }
         return out
+    }
+
+    /// Splits the runs at a UTF-16 offset into their plain text (the unit
+    /// UITextView / NSTextView ranges use). Each half keeps its runs' styling
+    /// and `extra` (Carousel links, strike, code …); a run straddling the cut
+    /// becomes two runs with the same attributes. Empty runs are dropped.
+    func split(atUTF16 offset: Int) -> (head: [RichRun], tail: [RichRun]) {
+        var head: [RichRun] = [], tail: [RichRun] = []
+        var pos = 0
+        for run in self {
+            let len = run.text.utf16.count
+            if pos + len <= offset {
+                head.append(run)
+            } else if pos >= offset {
+                tail.append(run)
+            } else {
+                let u = run.text.utf16
+                let cut = u.index(u.startIndex, offsetBy: offset - pos)
+                var a = run, b = run
+                a.text = String(run.text[..<cut])
+                b.text = String(run.text[cut...])
+                head.append(a); tail.append(b)
+            }
+            pos += len
+        }
+        return (head.filter { !$0.text.isEmpty }, tail.filter { !$0.text.isEmpty })
+    }
+
+    /// The runs without their first `count` UTF-16 units (a markdown marker or
+    /// slash command typed at the start of the block).
+    func droppingUTF16Prefix(_ count: Int) -> [RichRun] {
+        split(atUTF16: count).tail
+    }
+}
+
+extension NSAttributedString.Key {
+    /// Carries a run's `RichRun.extra` through the editor's text storage.
+    static let horizonRunExtra = NSAttributedString.Key("HorizonRunExtra")
+}
+
+/// The value stored under `.horizonRunExtra`: the extras as canonical JSON
+/// (sorted keys). A plain string, so Copy and drag can archive the attributed
+/// string (`NSKeyedArchiver` can't encode an arbitrary NSObject — Copy failed
+/// on such a run), and equal extras give equal strings, so neighbouring
+/// characters with the same extras stay one run.
+enum RunExtraAttribute {
+    static func value(for extra: [String: JSONValue]) -> String? {
+        guard !extra.isEmpty else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(extra) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Nil for a missing or malformed value (e.g. pasted from elsewhere).
+    static func extra(from value: Any?) -> [String: JSONValue]? {
+        guard let string = value as? String,
+              let extra = try? JSONDecoder().decode([String: JSONValue].self, from: Data(string.utf8)),
+              !extra.isEmpty else { return nil }
+        return extra
+    }
+
+    /// Typing attributes without the extras: a new word typed after a link or
+    /// strike run must not join it. Existing characters keep theirs.
+    static func stripped(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        var attrs = attrs
+        attrs[.horizonRunExtra] = nil
+        return attrs
     }
 }
 
@@ -65,6 +162,9 @@ enum RichTextConverter {
             } else {
                 attrs[.foregroundColor] = baseColor
             }
+            // Unmodelled run attributes (link, strike …) ride on the characters,
+            // so they survive edits to the text around them.
+            if let extra = RunExtraAttribute.value(for: run.extra) { attrs[.horizonRunExtra] = extra }
             result.append(NSAttributedString(string: run.text, attributes: attrs))
         }
         return result
@@ -100,7 +200,9 @@ enum RichTextConverter {
                 let hex = hexString(of: pc)
                 if hex != baseHex { color = hex }
             }
-            out.append(RichRun(text: text, bold: bold, italic: italic, color: color))
+            var run = RichRun(text: text, bold: bold, italic: italic, color: color)
+            if let extra = RunExtraAttribute.extra(from: attrs[.horizonRunExtra]) { run.extra = extra }
+            out.append(run)
         }
         return out.coalesced()
     }

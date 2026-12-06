@@ -524,8 +524,14 @@ startTime: current.startTime,
         }
     }
 
+    /// Nil only when there are no notes: notes Horizon can't read, or with no
+    /// text block (a table, a bookmark from Carousel), still exist and must not
+    /// read as "Add trip notes".
     private var notesPreview: String? {
-        current.notesContent?.first { ($0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }?.text
+        if current.notesUnreadable { return "Notes saved in Carousel · edit them there" }
+        guard let notes = current.notesContent, !notes.isEmpty else { return nil }
+        return notes.first { ($0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }?.text
+            ?? "Trip notes"
     }
 
     private var somedayCallout: some View {

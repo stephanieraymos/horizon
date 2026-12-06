@@ -101,6 +101,42 @@ kept showing exactly what it did. Show a plan's length only through
 `trip` with `overnight = false`. `encode` always writes the key, so switching back
 clears it; older builds that don't send it leave the column untouched on upsert.
 
+## `fam_trips.notes_content` is shared with Carousel (horizon#11, 2026-12-05)
+
+Carousel writes the full RichBlocks format into the same column. Traps:
+- **Decode is tolerant and lossless.** Unknown block types become `.unsupported` (shown
+  read-only) with `rawType`; unknown keys live in `ContentBlock.extra` / `RichRun.extra`
+  and are written back. Run extras ride the editor's text storage as
+  `.horizonRunExtra`. Never drop `extra` on encode; re-id `extra["children"]` with
+  `ContentBlock.reIdentified` whenever a block gets a new id.
+- **An attributed-string value must be archivable.** Copy/drag runs `NSKeyedArchiver`
+  over the selection; a plain NSObject value throws `encodeWithCoder:`. `.horizonRunExtra`
+  holds canonical JSON (a String, `RunExtraAttribute`), and the coordinator strips it
+  from typing attributes so new words don't join a link/strike run.
+- **`coordinator.runs` must be re-pointed on every update** (`updateUIView` and
+  `updateNSView`). `ForEach($blocks)` element bindings are index-based, so a binding
+  captured in `init` reads and writes another block after an insert or delete above.
+- **`pushModel` calls `setRuns` at once when `onPlainChange` rewrites the block**, or the
+  next key re-splits the stale "head\ntail" storage.
+- **Every write the coordinator makes to `runs` goes through `recordPush`, and
+  `updateUIView` / `updateNSView` call `syncFromModel`, never `setRuns` directly**
+  (first fill: `seed`). The pending list is how a late echo of her own keystroke is told
+  from an external change; a new write path that skips `recordPush` brings the caret clamp back.
+- **The notes editor seeds ONCE (`TripNotesLoadGate`).** It is pushed inside a tab's
+  NavigationStack, so `.task` re-runs on every tab switch back; a reload there wiped
+  unsaved typing. Cancellation (leaving mid-load, incl. `URLError.cancelled`) is not
+  a load error, and the next appear retries.
+- **Unreadable ≠ empty.** `Trip.notesUnreadable` / `TripNotesServerCopy.unreadable`
+  mark a column that is present but undecodable; the editor shows it read-only and
+  `saveTripNotes` refuses to write over it.
+- **Save only through `TripsStore.saveTripNotes`**, guarded on the raw `updated_at`
+  string (`.eq("updated_at", token)` + `.select`). The editor reads notes + token fresh
+  on open (`refreshTripNotes`). Never add `notes_content` to `Trip.encode`: a whole-row
+  upsert would overwrite Carousel's edits.
+- **An alert whose buttons need state uses `alert(..., presenting:)`.** The
+  `isPresented` setter clears the state before the button action runs, so a button
+  reading `@State` sees nil and does nothing.
+
 ## Never put a `PhotosPicker` inside a `Menu`
 
 Choosing it dismisses the menu, and the menu takes the picker's presentation with it:

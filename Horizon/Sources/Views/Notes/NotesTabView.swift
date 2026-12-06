@@ -176,33 +176,152 @@ struct TravelNoteEditorView: View {
     }
 }
 
-/// Rich-text notes for a single trip (fam_trips.notes_content).
+/// Rich-text notes for a single trip (fam_trips.notes_content). The column is
+/// shared with Carousel: the editor reads it fresh on open, saves only through
+/// the `updated_at` guard, and never edits a copy it couldn't read.
 struct TripNotesEditorView: View {
     let trip: Trip
     @Environment(TripsStore.self) private var trips
     @Environment(\.dismiss) private var dismiss
-    @State private var blocks: [ContentBlock]
 
-    init(trip: Trip) {
-        self.trip = trip
-        _blocks = State(initialValue: trip.notesContent ?? [])
+    private enum Phase: Equatable { case loading, ready, unreadable, loadFailed(String) }
+
+    /// The server version a "notes changed elsewhere" alert offers.
+    struct Conflict { let theirs: [ContentBlock]; let token: String }
+
+    @State private var phase: Phase = .loading
+    @State private var blocks: [ContentBlock] = []
+    /// The notes and `updated_at` this edit started from; the save only writes
+    /// if the server still has this version (Carousel edits the same column).
+    @State private var baseNotes: [ContentBlock]?
+    @State private var token: String?
+    @State private var saving = false
+    @State private var conflict: Conflict?
+    @State private var saveError: String?
+    /// Seeds the editor once: `.task` re-runs whenever the view reappears
+    /// (tab switch, a cover closing), and a re-seed would wipe unsaved edits.
+    @State private var loadGate = TripNotesLoadGate()
+    @State private var confirmLeave = false
+
+    init(trip: Trip) { self.trip = trip }
+
+    /// Unsaved edits: Back asks first, and the swipe back / sheet swipe-down
+    /// that would skip the question are off until they're saved or discarded.
+    private var isDirty: Bool {
+        phase == .ready && TripNotesSync.hasUnsavedChanges(blocks: blocks, base: baseNotes)
     }
 
     var body: some View {
-        BlockDocumentEditor(blocks: $blocks)
+        content
             .navigationTitle("Trip Notes")
             #if !targetEnvironment(macCatalyst)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            // Hiding the system back button also turns off the edge-swipe pop.
+            .navigationBarBackButtonHidden(isDirty)
+            .interactiveDismissDisabled(isDirty)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        Task {
-                            await trips.saveTripNotes(tripID: trip.id, blocks: BlockDocumentEditor.cleaned(blocks))
-                            dismiss()
+                if isDirty {
+                    ToolbarItem(placement: .navigation) {
+                        Button { confirmLeave = true } label: {
+                            Label("Back", systemImage: "chevron.backward")
                         }
+                        .disabled(saving)
                     }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(saving || phase != .ready)
+                }
             }
+            .confirmationDialog("Save your changes to these notes?", isPresented: $confirmLeave,
+                                titleVisibility: .visible) {
+                Button("Save") { Task { await save() } }.disabled(saving)
+                Button("Discard Changes", role: .destructive) { dismiss() }.disabled(saving)
+                Button("Keep Editing", role: .cancel) {}
+            }
+            .task { await loadFresh() }
+            // `presenting:` hands the payload to the buttons: the isPresented
+            // setter clears `conflict` BEFORE a button's action runs.
+            .alert("Notes changed elsewhere", isPresented: Binding(
+                get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
+                presenting: conflict
+            ) { c in
+                Button("Keep Both") { apply(c, keepBoth: true) }
+                Button("Use Theirs", role: .destructive) { apply(c, keepBoth: false) }
+                Button("Keep Editing", role: .cancel) {}
+            } message: { _ in
+                Text("These notes were changed in Carousel or on another device since you opened them. Nothing was overwritten and your edits are still here.")
+            }
+            .alert("Couldn't Save Notes", isPresented: Binding(
+                get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
+                presenting: saveError
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message + " Your edits are still here.")
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch phase {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .ready:
+            BlockDocumentEditor(blocks: $blocks)
+        case .unreadable:
+            ContentUnavailableView("Notes Can't Be Shown",
+                                   systemImage: "square.dashed",
+                                   description: Text(TripNotesSync.unreadableMessage))
+        case .loadFailed(let message):
+            ContentUnavailableView {
+                Label("Couldn't Load Notes", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(message + " Nothing will be saved from an older copy.")
+            } actions: {
+                Button("Try Again") { Task { await loadFresh() } }
+            }
+        }
+    }
+
+    private func loadFresh() async {
+        guard let load = loadGate.begin() else { return }
+        phase = .loading
+        do {
+            let copy = try await trips.refreshTripNotes(tripID: trip.id)
+            guard loadGate.finish(load, succeeded: true) == .seed else { return }
+            blocks = copy.notes ?? []
+            baseNotes = copy.notes
+            token = copy.token
+            phase = copy.unreadable ? .unreadable : .ready
+        } catch {
+            // Leaving mid-load cancels `.task`: stay unseeded, the next appear loads again.
+            let cancelled = TripNotesLoadGate.isCancellation(error)
+            if loadGate.finish(load, succeeded: false, cancelled: cancelled) == .showError {
+                phase = .loadFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func save() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        let result = await trips.saveTripNotes(tripID: trip.id, blocks: BlockDocumentEditor.cleaned(blocks),
+                                               base: baseNotes, token: token)
+        switch result {
+        case .saved: dismiss()
+        case let .conflict(theirs, newToken): conflict = Conflict(theirs: theirs, token: newToken)
+        case let .failed(message): saveError = message   // her text stays on screen
+        }
+    }
+
+    /// Rebase onto the server's version. Nothing is written until she saves again.
+    private func apply(_ c: Conflict, keepBoth: Bool) {
+        let r = TripNotesSync.resolve(theirs: c.theirs, token: c.token, keepBoth: keepBoth,
+                                      mine: BlockDocumentEditor.cleaned(blocks))
+        blocks = r.blocks
+        baseNotes = r.base
+        token = r.token
     }
 }

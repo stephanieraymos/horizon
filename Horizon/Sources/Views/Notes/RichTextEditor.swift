@@ -71,7 +71,7 @@ struct RichTextEditor: View {
     let config: RichTextConfig
     let blockID: UUID
     @Binding var focusRequest: UUID?
-    let onPlainChange: (String) -> Void
+    let onPlainChange: (_ old: String, _ new: String) -> Void
 
     var body: some View {
         _RichTextEditor(runs: $runs, placeholder: placeholder, config: config,
@@ -87,7 +87,7 @@ private struct _RichTextEditor: UIViewRepresentable {
     let config: RichTextConfig
     let blockID: UUID
     @Binding var focusRequest: UUID?
-    let onPlainChange: (String) -> Void
+    let onPlainChange: (_ old: String, _ new: String) -> Void
 
     func makeCoordinator() -> RichTextCoordinator {
         RichTextCoordinator(runs: $runs, config: config, onPlainChange: onPlainChange)
@@ -111,7 +111,7 @@ private struct _RichTextEditor: UIViewRepresentable {
         tv.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tv.inputAccessoryView = context.coordinator.makeAccessoryBar()
         context.coordinator.textView = tv
-        context.coordinator.setRuns(runs)
+        context.coordinator.seed(runs)
         context.coordinator.refreshPlaceholder(placeholder)
         return tv
     }
@@ -131,9 +131,11 @@ private struct _RichTextEditor: UIViewRepresentable {
 
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.config = config
+        // This row's current binding, before anything reads or writes through it.
+        context.coordinator.runs = $runs
         context.coordinator.onPlainChange = onPlainChange
         if !context.coordinator.isEditingText {
-            context.coordinator.setRuns(runs)
+            context.coordinator.syncFromModel(runs)
         }
         context.coordinator.refreshPlaceholder(placeholder)
         // Programmatic focus only — never resign here (that closed the keyboard).
@@ -150,7 +152,7 @@ private struct _RichTextEditor: NSViewRepresentable {
     let config: RichTextConfig
     let blockID: UUID
     @Binding var focusRequest: UUID?
-    let onPlainChange: (String) -> Void
+    let onPlainChange: (_ old: String, _ new: String) -> Void
 
     func makeCoordinator() -> RichTextCoordinator {
         RichTextCoordinator(runs: $runs, config: config, onPlainChange: onPlainChange)
@@ -176,15 +178,17 @@ private struct _RichTextEditor: NSViewRepresentable {
             container.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         }
         context.coordinator.textView = tv
-        context.coordinator.setRuns(runs)
+        context.coordinator.seed(runs)
         return tv
     }
 
     func updateNSView(_ tv: NSTextView, context: Context) {
         context.coordinator.config = config
+        // This row's current binding, before anything reads or writes through it.
+        context.coordinator.runs = $runs
         context.coordinator.onPlainChange = onPlainChange
         if !context.coordinator.isEditingText {
-            context.coordinator.setRuns(runs)
+            context.coordinator.syncFromModel(runs)
         }
         tv.invalidateIntrinsicContentSize()
         if focusRequest == blockID {

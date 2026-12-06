@@ -15,6 +15,10 @@ schemes:
         Horizon: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - HorizonTests
     archive:
       config: Release
 
@@ -78,3 +82,17 @@ targets:
       - package: DuoKit
         product: DuoKit
 
+  HorizonTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: HorizonTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephanieraymos.horizon.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Horizon.app/Horizon"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: Horizon

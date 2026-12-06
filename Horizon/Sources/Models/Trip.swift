@@ -97,9 +97,17 @@ struct Trip: Codable, Identifiable, Hashable {
     var createdBy: UUID?
     var createdAt: Date?
     var updatedAt: Date?
-    /// Rich-text notes document. Decode-only here; saved via TripsStore.saveTripNotes
-    /// so a plain trip upsert never clobbers it.
+    /// `updated_at` exactly as the server sent it — the concurrency token for the
+    /// guarded notes save (`.eq("updated_at", …)`). A `Date` round trip can lose
+    /// the microseconds, and then the guard never matches. Decode-only.
+    var updatedAtToken: String?
+    /// Rich-text notes document, SHARED with Carousel. Decode-only here and never
+    /// in `encode`; saved only via TripsStore.saveTripNotes (guarded on
+    /// `updated_at`) so a plain trip upsert never clobbers it.
     var notesContent: [ContentBlock]?
+    /// `notes_content` is present but not decodable (so `notesContent` is nil).
+    /// Never treat this as empty notes. Decode-only.
+    var notesUnreadable = false
     /// Cover framing focal point (0..1). Center by default.
     var coverFocusX: Double = 0.5
     var coverFocusY: Double = 0.5
@@ -254,7 +262,11 @@ struct Trip: Codable, Identifiable, Hashable {
         createdBy     = try c.decodeIfPresent(UUID.self, forKey: .createdBy)
         createdAt     = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         updatedAt     = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
-        notesContent  = try c.decodeIfPresent([ContentBlock].self, forKey: .notesContent)
+        updatedAtToken = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
+        // Blocks decode tolerantly; a column that still can't be read must not
+        // hide the trip, and must not look empty either: it is flagged, the
+        // editor shows it read-only, and saveTripNotes refuses to write over it.
+        (notesContent, notesUnreadable) = TripNotesSync.decodeNotes(c, forKey: .notesContent)
         coverFocusX   = try c.decodeIfPresent(Double.self, forKey: .coverFocusX) ?? 0.5
         coverFocusY   = try c.decodeIfPresent(Double.self, forKey: .coverFocusY) ?? 0.5
         weatherCache  = try c.decodeIfPresent(WeatherCache.self, forKey: .weatherCache)

@@ -137,6 +137,19 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   `isPresented` setter clears the state before the button action runs, so a button
   reading `@State` sees nil and does nothing.
 
+## Packing rows → Orbit tasks: an RPC plus a sweep, never an insert trigger (2026-12-07)
+
+A NEW `fam_trip_packing` row gets its Orbit task from `TripDetailStore.requestPackingTasks`
+(RPC `fam_horizon_packing_create_tasks`, family migration `20261207070000`), called only for
+ids that were not already in `packing` (savePacking, applyTemplate, copyReusableItems; 500 per
+call). **PENDING: `20261207070000` is not applied yet, so neither the RPC nor the cron exists and
+new items get no task.** Failure is logged, never shown: the cron `fam-packing-sweep` (every 5 min, rows 3 min
+to 24 h old) retries, and the app must work while the RPC does not exist. Only
+`family_list_missing` / `_ambiguous` produce one dismissible notice on the packing list.
+**Never add an AFTER INSERT trigger for this.** Orbit writes the row and its mirror in TWO
+requests (row first, then `tm_task_trip_mirror`); a trigger fires between them, creates a
+second task, and Orbit's mirror insert then collides. The sweep adopts Orbit's task instead.
+
 ## Never put a `PhotosPicker` inside a `Menu`
 
 Choosing it dismisses the menu, and the menu takes the picker's presentation with it:

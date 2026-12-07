@@ -193,6 +193,23 @@ struct PackingListView: View {
 
     var body: some View {
         List {
+            if let notice = store.packingTaskNotice {
+                Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "info.circle").foregroundStyle(.secondary)
+                        Text(notice).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            store.packingTaskNotice = nil
+                        } label: {
+                            Image(systemName: "xmark").font(.footnote)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Dismiss")
+                    }
+                }
+            }
             if store.packing.isEmpty {
                 ContentUnavailableView("Nothing packed yet", systemImage: "bag",
                     description: Text("Add items per person, or apply a template."))

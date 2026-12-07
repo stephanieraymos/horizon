@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import Supabase
 
 /// Per-trip sub-data: typed reservations + day-by-day itinerary. One instance
@@ -19,6 +20,11 @@ final class TripDetailStore {
     var links: [EventLink] = []
     var isLoading = false
     var errorMessage: String?
+    /// Non-blocking note shown on the packing list when new items could not get
+    /// their Orbit task because the family Packing list is missing or ambiguous.
+    /// Shown at most once per store; the items themselves saved fine.
+    var packingTaskNotice: String?
+    private var didShowPackingTaskNotice = false
 
     init(tripID: UUID) { self.tripID = tripID }
 
@@ -491,13 +497,58 @@ final class TripDetailStore {
     }
 
     func savePacking(_ item: PackingItem) async {
+        // Decided BEFORE the write: only a row that is new gets an Orbit task.
+        let isNew = !packing.contains(where: { $0.id == item.id })
         do {
             try await supabase.from("fam_trip_packing").upsert(item).execute()
             // Optimistic local update — no full trip reload (that took seconds and
             // left the save sheet hanging, inviting duplicate taps).
             if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = item }
             else { packing.append(item) }
+            if isNew { requestPackingTasks(for: [item.id]) }
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    private struct PackingTaskParams: Encodable { let p_ids: [UUID] }
+    private struct PackingTaskResult: Decodable { let id: UUID; let status: String }
+    private static let log = Logger(subsystem: "com.stephanieraymos.horizon", category: "packing-tasks")
+
+    /// Asks the server to create the Orbit task for newly inserted packing rows
+    /// (`fam_horizon_packing_create_tasks`, family migration 20261207070000).
+    /// Deliberately NOT an insert trigger — see CLAUDE.md "Packing rows → Orbit
+    /// tasks". Fire-and-forget: a failure (including the RPC not existing yet) is
+    /// only logged, because the server's 5-minute sweep creates any task this
+    /// call missed. Never blocks or fails the save.
+    /// `notify: false` when the rows belong to another trip than this store's, so
+    /// the notice never appears on a list that did not get the items.
+    private func requestPackingTasks(for ids: [UUID], notify: Bool = true) {
+        guard !ids.isEmpty else { return }
+        Task {
+            var statuses: [String] = []
+            for start in stride(from: 0, to: ids.count, by: 500) {
+                let chunk = Array(ids[start..<min(start + 500, ids.count)])
+                do {
+                    let rows: [PackingTaskResult] = try await supabase
+                        .rpc("fam_horizon_packing_create_tasks", params: PackingTaskParams(p_ids: chunk))
+                        .execute().value
+                    statuses += rows.map(\.status)
+                } catch {
+                    Self.log.error("packing task RPC failed (\(chunk.count) rows): \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            guard notify else { return }
+            if statuses.contains("family_list_missing") {
+                showPackingTaskNotice("These items aren't in Orbit yet: there's no shared family Packing list. Create a list named Packing and share it with the family.")
+            } else if statuses.contains("family_list_ambiguous") {
+                showPackingTaskNotice("These items aren't in Orbit yet: more than one shared list is named Packing. Keep one.")
+            }
+        }
+    }
+
+    private func showPackingTaskNotice(_ text: String) {
+        guard !didShowPackingTaskNotice else { return }
+        didShowPackingTaskNotice = true
+        packingTaskNotice = text
     }
 
     /// Optimistic check toggle — flips locally, then persists.
@@ -535,6 +586,7 @@ final class TripDetailStore {
         guard !rows.isEmpty else { return 0 }
         do {
             try await supabase.from("fam_trip_packing").insert(rows).execute()
+            requestPackingTasks(for: rows.map(\.id))
             await load()
             return rows.count
         } catch { errorMessage = error.localizedDescription; return 0 }
@@ -661,7 +713,10 @@ final class TripDetailStore {
         // nothing — an RLS or decode failure left the new trip silently empty and
         // the user with no idea why. Surface it instead.
         do {
-            if !newPacking.isEmpty { try await supabase.from("fam_trip_packing").insert(newPacking).execute() }
+            if !newPacking.isEmpty {
+                try await supabase.from("fam_trip_packing").insert(newPacking).execute()
+                requestPackingTasks(for: newPacking.map(\.id), notify: false)
+            }
             if !newShopping.isEmpty { try await supabase.from("fam_trip_expenses").insert(newShopping).execute() }
             if !newDays.isEmpty { try await supabase.from("fam_trip_itinerary").insert(newDays).execute() }
         } catch { errorMessage = "Couldn't copy everything over: \(error.localizedDescription)" }

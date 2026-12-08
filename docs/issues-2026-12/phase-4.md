@@ -14,4 +14,8 @@
 - Code review passed, committed, pushed; PLAN.md updated.
 
 ## Results
-(filled in when the phase lands)
+Landed in 059bf3b, pushed, not shipped. 140 tests (iOS 27.0), iOS Debug/Release and Mac Catalyst builds.
+- Review failed twice; the last fix (alerts in their own window, trip reload refetches) is proven by screenshot and unit tests.
+- #2 open: request counts derived from code (about 19 to 11 per cold launch), not measured.
+- #7 open: device check. #10 open: device check; Passwords save not wired (needs a web domain).
+- Not run: Mac runtime, phone, signed-in failure paths.

@@ -40,9 +40,9 @@ Statuses: todo / in progress / done (closed) / open: device check
 | 3 | horizon#11 | Unknown blocks, no blind overwrite | done (closed) | d9ce724 |
 | 3 | horizon#12 | Smaller editor gaps | done (closed) | d9ce724 |
 | 3 | horizon#13 | Lost text after Return | done (closed) | d9ce724 |
-| 4 | horizon#2 | Orbit operating standard | todo | |
-| 4 | horizon#7 | Trip expenses RLS | todo | |
-| 4 | horizon#10 | Face ID / Touch ID, save password | todo | device check |
+| 4 | horizon#2 | Orbit operating standard | open: unmeasured | 059bf3b; live request counts not measured |
+| 4 | horizon#7 | Trip expenses RLS | open: device check | 059bf3b; migration applied |
+| 4 | horizon#10 | Face ID / Touch ID, save password | open: device check | 059bf3b; Passwords save needs a web domain |
 | 5 | horizon#3 | Small countdown widget | todo | |
 | 5 | horizon#5 | On-device capture parsing first | todo | |
 | 5 | horizon#6 | App Intents / Shortcuts / Spotlight | todo | device check |
@@ -61,3 +61,6 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - [ ] Movie dates: pick a movie for a date made in Horizon, then open Popcorn; the prompt should appear once. Try "Remove date" once by hand.
 - [ ] Mac: click through the date sheet, banner, picker and cards.
 - [ ] Trip notes on your phone: type fast across Return, leave with unsaved text and come back. Follow-up horizon#15: fast text lands in the previous block.
+- [ ] Face ID sign-in on your phone: sign in with the password, accept the offer, sign out, use the button. (horizon#10)
+- [ ] Trip expenses: as a non-admin family login, see all, edit only your own; Glade still saves expenses. (horizon#7)
+- [ ] Decide: is there a web domain for Apple Passwords saving? (horizon#10)

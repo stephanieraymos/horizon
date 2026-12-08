@@ -2,9 +2,9 @@ import SwiftUI
 
 @main
 struct HorizonApp: App {
-    @State private var authStore = AuthStore()
-    @State private var family = FamilyStore()
-    @State private var trips = TripsStore()
+    @State private var authStore: AuthStore
+    @State private var family: FamilyStore
+    @State private var trips: TripsStore
     @State private var travelNotes = TravelNotesStore()
     @State private var dates = DateNightsStore()
     @State private var dateMovies = DateMoviesStore()
@@ -12,9 +12,21 @@ struct HorizonApp: App {
     @State private var packingTemplates = PackingTemplatesStore()
     @State private var travelerProfiles = TravelerProfilesStore()
     @State private var dashboard = DashboardStore()
-    @State private var deepLink = DeepLinkRouter()
+    @State private var deepLink: DeepLinkRouter
 
     init() {
+        // Made here, not inline, so App Intents share the UI's stores (horizon#6).
+        let family = FamilyStore(), trips = TripsStore(), deepLink = DeepLinkRouter()
+        let authStore = AuthStore()
+        _authStore = State(initialValue: authStore)
+        _family = State(initialValue: family)
+        _trips = State(initialValue: trips)
+        _deepLink = State(initialValue: deepLink)
+        IntentStores.auth = authStore
+        IntentStores.family = family
+        IntentStores.trips = trips
+        IntentStores.deepLink = deepLink
+
         // Give the shared image disk cache real capacity so photos are fetched
         // once and never re-egress on re-render/scroll (the egress-runaway fix).
         HorizonImageLoader.configureSharedCache()

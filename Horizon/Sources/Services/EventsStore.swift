@@ -39,6 +39,9 @@ final class EventsStore {
             .sorted { $0.eventDate > $1.eventDate }
     }
 
+    /// True once a load has SUCCEEDED for this account (observed, unlike
+    /// `freshness`), so the widget waits for countdowns before publishing.
+    private(set) var hasLoaded = false
     /// The last load's failure (nil after a success), for RootView's 42501 recovery.
     @ObservationIgnored private(set) var lastLoadFailure: Error?
     @ObservationIgnored private let flight = LoadFlight("load.events")
@@ -77,6 +80,7 @@ final class EventsStore {
             events = rows
             error = nil
             lastLoadFailure = nil
+            hasLoaded = true
             freshness.markLoaded()
         } catch {
             guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
@@ -93,6 +97,7 @@ final class EventsStore {
         isLoading = false
         error = nil
         lastLoadFailure = nil
+        hasLoaded = false
     }
 
     @discardableResult

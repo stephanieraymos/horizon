@@ -316,3 +316,39 @@ differently, since focus is a fraction of the spare area, not a point.
 - **Face ID sign-in:** the keychain item is `.biometryCurrentSet` (a new enrolment
   invalidates it), it is KEPT on sign-out so Face ID can sign back in, and the feature is off
   on Mac.
+
+## Phase 5 platform traps (horizon#3/#5/#6, 2026-12-08)
+
+- **The on-device capture model can hang forever.** On the iOS 27.0 simulator
+  `OnDeviceCaptureParser.isAvailable` is true but the call never returns (it hung a test run
+  8+ min). `CaptureRouter` wraps it in `CaptureDeadline.run` (`onDeviceTimeout`, 20 s) and
+  falls back to parse-capture with reason `timeout`. The live eval
+  (`testOnDeviceModelAgainstTheGate`) is opt-in: `TEST_RUNNER_HORIZON_CAPTURE_EVAL_LIVE=1`.
+- **Xcode 27.2's Swift compiler crashes on a closure literal written inline** in a ternary,
+  `??`, `.map` or an init argument of a closure type (`CaptureRouter.Engine`). Declare a typed
+  `let x: Engine = { ... }` first.
+- **The widget and app group need portal registration.** A signed device build fails with
+  "Provisioning profile ... doesn't support the group.com.stephanieraymos.horizon App Group"
+  until the App Group is enabled for both bundle ids in the developer portal. This already
+  happened once: commit 41d4ccb removed an earlier widget because its App Group was never
+  registered and device builds broke. Register the group BEFORE the next device build or ship;
+  do not remove the widget again to get green. Simulator and Catalyst (no widget,
+  `platformFilter: ios`) build without it.
+- **Widget and Spotlight wait for `AuthStore.authResolved`** (`AccountPublishGate`): `session` is
+  nil on cold launch until `authStateChanges` delivers, and clearing on that nil wiped the widget
+  and the index on every launch. Only a resolved signed-out state clears. The widget also waits
+  until trips, events AND family have loaded (`hasLoaded` on each), so it never publishes a
+  partial snapshot that the unchanged-skip would then keep.
+- **A nil `initialSession` is not "signed out" while `currentSession` is still stored**: with
+  `emitLocalSessionAsInitialSession` off, an expired token whose refresh fails offline arrives as
+  nil (a dead refresh token instead deletes the stored session and sends `signedOut`).
+  `AuthEventRead.classify` → `AuthStore.storedSessionUnavailable`: publishers wait, intents throw
+  `.loadFailed` at once; the app itself shows SignInView until the SDK's foreground refresh lands.
+  NextTrip/TripWeather deliberately answer on a locked phone; AddToTrip `.requiresAuthentication`.
+- **Intents validate the session like RootView** (`IntentStores.loadedTrips`): `.signedOut` only
+  for no or a dead session; offline or a failed load is `.loadFailed`. `AddToTripIntent` requires
+  authentication, refuses an identical add within 60 s (`IntentLogic.RecentAdds`), and its
+  `TripDetailStore` has `reportsFailures = false` so a failure is thrown to Siri, not also alerted.
+- **App Intents share the UI's stores** through `IntentStores`, set in `HorizonApp.init`; a
+  store created inline in a `@State` default would give intents a second, empty copy.
+  Spotlight entities are cleared in `RootView.resetForAccountChange` (`SpotlightIndex.clear`).

@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Quick Capture — dictate or type a free-form note ("bring sandals for myself,
-/// buy apples at Walmart, charge the car the night before we leave") and Claude
-/// routes it into this trip's packing list, checklist, and shopping list. Every
-/// parsed item lands in an editable review screen before anything is saved.
+/// buy apples at Walmart, charge the car the night before we leave") and
+/// `CaptureRouter` (on-device model when switched on, else Claude) routes it
+/// into this trip's packing list, checklist, and shopping list. Every parsed
+/// item lands in an editable review screen before anything is saved.
 struct QuickCaptureView: View {
     let store: TripDetailStore
     let trip: Trip
@@ -18,6 +19,8 @@ struct QuickCaptureView: View {
     @State private var text = ""
     @State private var errorText = ""
     @State private var isSaving = false
+    /// Which engine read the note (`CaptureRouter.Result.parsedBy`).
+    @State private var parsedBy: String?
 
     @State private var packingDrafts: [PackingDraft] = []
     @State private var todoDrafts: [TodoDraft] = []
@@ -158,6 +161,11 @@ struct QuickCaptureView: View {
                     }
                 }
             }
+            if parsedBy?.hasPrefix("on_device") == true {
+                Section {} footer: {
+                    Text("Read on this device.")
+                }
+            }
         }
     }
 
@@ -250,14 +258,21 @@ struct QuickCaptureView: View {
             departDate: CaptureParser.isoDay(trip.departDate),
             returnDate: CaptureParser.isoDay(trip.returnDate),
             tripName: trip.name)
+        let started = Date()
         do {
-            let parsed = try await CaptureParser.parse(text: text, context: ctx)
+            let result = try await CaptureRouter.live().parse(text: text, context: ctx)
+            let parsed = result.capture
+            parsedBy = result.parsedBy
+            CaptureParseLog.record(.init(at: started, parsedBy: result.parsedBy,
+                                         fallbackReason: result.fallbackReason,
+                                         milliseconds: Int(Date().timeIntervalSince(started) * 1000),
+                                         items: parsed.packing.count + parsed.todos.count + parsed.shopping.count))
             packingDrafts = parsed.packing.map { PackingDraft(item: $0.item, memberID: resolvePerson($0.person)) }
             todoDrafts = parsed.todos.map { TodoDraft(title: $0.title, dueDate: resolveDue($0.due)) }
             shoppingDrafts = parsed.shopping.map { ShoppingDraft(item: $0.item, store: resolveStore($0.store)) }
             phase = .review
         } catch {
-            errorText = friendlyError(error)
+            errorText = Self.friendlyError(error)
             phase = .failed
         }
     }
@@ -292,7 +307,7 @@ struct QuickCaptureView: View {
         return trips.store(named: name)?.name ?? name
     }
 
-    private func friendlyError(_ error: Error) -> String {
+    static func friendlyError(_ error: Error) -> String {
         if let server = error as? CaptureServerError {
             if server.message.localizedCaseInsensitiveContains("ANTHROPIC_API_KEY") {
                 return "The parser isn’t configured yet — add the ANTHROPIC_API_KEY secret to the parse-capture function."

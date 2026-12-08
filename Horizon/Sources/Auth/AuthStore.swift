@@ -26,6 +26,21 @@ final class AuthStore {
         return offer
     }
 
+    /// False until the stored session has been read at launch (the first
+    /// `authStateChanges` event, `initialSession`). Before that `session` is nil
+    /// whether or not she is signed in, so nothing may treat nil as "signed out":
+    /// the widget and Spotlight publishers used to clear on every cold launch.
+    private(set) var authResolved = false
+
+    /// The launch read found a stored session it could not use yet: `initialSession`
+    /// arrived nil while `currentSession` is still in the keychain (an expired token
+    /// whose refresh failed offline). That is not "signed out" — a dead refresh token
+    /// makes the SDK delete the stored session and send `signedOut` — so publishers
+    /// keep what they have and intents answer `.loadFailed`. Cleared by the next
+    /// event (the SDK's foreground auto-refresh sends `tokenRefreshed`), a sign-in
+    /// or a sign-out.
+    private(set) var storedSessionUnavailable = false
+
     var isSignedIn: Bool  { session != nil }
     var userEmail: String? { session?.user.email }
     /// Whose data the stores hold. RootView resets every store when this changes
@@ -37,8 +52,13 @@ final class AuthStore {
     }
 
     private func observeAuthState() async {
-        for await (_, newSession) in supabase.auth.authStateChanges {
+        for await (event, newSession) in supabase.auth.authStateChanges {
             session = newSession
+            authResolved = true
+            storedSessionUnavailable = AuthEventRead.classify(
+                isInitialSession: event == .initialSession,
+                hasSession: newSession != nil,
+                hasStoredSession: supabase.auth.currentSession != nil) == .storedSessionUnavailable
             if newSession == nil {
                 pendingBiometricOffer = nil
                 biometricSaveError = nil
@@ -54,6 +74,8 @@ final class AuthStore {
         pendingBiometricOffer = nil   // an unanswered offer belongs to the sign-in before this one
         do {
             session = try await supabase.auth.signIn(email: email, password: password)
+            authResolved = true
+            storedSessionUnavailable = false
             if offerBiometrics {
                 let gate = BiometricCredentialGate(store: KeychainBiometricCredentialStore(),
                                                    biometricsAvailable: BiometricAvailability.isAvailable)
@@ -136,11 +158,25 @@ final class AuthStore {
     /// The stored Face ID credential is KEPT (horizon#10): signing out is when the button is
     /// wanted. Only the unanswered offer, which holds a plaintext password, is dropped.
     func signOut() async {
+        authResolved = true
+        storedSessionUnavailable = false
         pendingBiometricOffer = nil
         biometricSaveError = nil
         try? await supabase.auth.signOut()
         session = nil
         lastPermissionRecovery = nil
+    }
+
+    /// Waits, bounded, for the launch read of the stored session (an App Intent
+    /// can run before RootView has ever drawn). Returns `authResolved`.
+    func waitUntilResolved(timeout: Duration = .seconds(5)) async -> Bool {
+        let step = Duration.milliseconds(100)
+        let steps = max(1, Int(timeout / step))
+        for _ in 0..<steps {
+            if authResolved { break }
+            try? await Task.sleep(for: step)
+        }
+        return authResolved
     }
 
     // MARK: - Session health (copied from Orbit's AuthStore, horizon#2)
@@ -239,6 +275,7 @@ final class AuthStore {
     private func expireSession() async {
         try? await supabase.auth.signOut(scope: .local)
         session = nil
+        storedSessionUnavailable = false
         pendingBiometricOffer = nil
         lastPermissionRecovery = nil
         error = "Your session expired. Sign in again to pick up where you left off."
@@ -263,5 +300,23 @@ final class AuthStore {
             self.error = error.localizedDescription
             return false
         }
+    }
+}
+
+/// What one `authStateChanges` event means for "is she signed in". Pure, so the
+/// offline-launch rule is unit-tested.
+///
+/// The client does not emit the local session as the initial one, so on launch it
+/// refreshes an expired token first and sends `initialSession` with nil when that
+/// refresh fails offline, while the session is still stored. A refresh token the
+/// server rejects is different: the SDK deletes the stored session and sends
+/// `signedOut`. So a nil session is "signed out" except on `initialSession` with a
+/// session still stored.
+enum AuthEventRead: Equatable {
+    case signedIn, signedOut, storedSessionUnavailable
+
+    static func classify(isInitialSession: Bool, hasSession: Bool, hasStoredSession: Bool) -> AuthEventRead {
+        if hasSession { return .signedIn }
+        return isInitialSession && hasStoredSession ? .storedSessionUnavailable : .signedOut
     }
 }

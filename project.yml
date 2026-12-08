@@ -71,6 +71,8 @@ targets:
         # Mac App Store requires the App Sandbox; scope the entitlements to the
         # macOS (Catalyst) SDK only so the iOS build is unaffected.
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Horizon/Horizon-Mac.entitlements
+        # iOS: the app group the Home Screen widget reads its snapshot from (horizon#3).
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Horizon/Resources/Horizon.entitlements
       configs:
         Release:
           CODE_SIGN_STYLE: Automatic
@@ -81,6 +83,33 @@ targets:
         product: AppShellKit
       - package: DuoKit
         product: DuoKit
+      # iOS only: a Catalyst app can't embed an iOS widget appex, and the Mac
+      # export (ExportOptions-mac.plist) has a profile for the app alone.
+      - target: HorizonWidget
+        platformFilter: iOS
+
+  # Small Home Screen countdown (horizon#3). Reads the app-group snapshot the app
+  # writes; no Supabase. Versions come from the base settings, which the ship
+  # script bumps (MARKETING_VERSION) and overrides (CURRENT_PROJECT_VERSION) for
+  # every target, so the widget always matches the app.
+  HorizonWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: HorizonWidget
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: Horizon/Sources/Widget/HorizonWidgetSnapshot.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephanieraymos.horizon.widget
+        INFOPLIST_FILE: HorizonWidget/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: "YES"
+        GENERATE_INFOPLIST_FILE: "NO"
+        CODE_SIGN_ENTITLEMENTS: HorizonWidget/HorizonWidget.entitlements
 
   HorizonTests:
     type: bundle.unit-test

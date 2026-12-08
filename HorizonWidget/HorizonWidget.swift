@@ -1,0 +1,152 @@
+import SwiftUI
+import WidgetKit
+
+/// Small Home Screen widget: the next plan or countdown and how many days are
+/// left (horizon#3). It reads only the snapshot the app writes to the app group
+/// (`HorizonWidgetSnapshot`); it never signs in. `disfavoredLocations` is left
+/// unset on purpose, so the system may offer it everywhere a small widget fits.
+@main
+struct HorizonWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        NextUpWidget()
+    }
+}
+
+struct NextUpWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: HorizonWidgetSnapshot.widgetKind, provider: NextUpProvider()) { entry in
+            NextUpView(entry: entry)
+                .containerBackground(for: .widget) { NextUpBackground() }
+                .widgetURL(entry.link)
+        }
+        .configurationDisplayName("Next Up")
+        .description("Days until your next trip or countdown.")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+struct NextUpEntry: TimelineEntry {
+    let date: Date
+    let display: HorizonWidgetSnapshot.Display
+
+    var link: URL? {
+        if case .countdown(let item, _, _, _) = display, let raw = item.link { return URL(string: raw) }
+        return nil
+    }
+}
+
+struct NextUpProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NextUpEntry {
+        NextUpEntry(date: Date(), display: .countdown(item: Self.sample, daysAway: 12, daysLeft: nil, stale: false))
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NextUpEntry) -> Void) {
+        if context.isPreview, HorizonWidgetSnapshot.read() == nil {
+            completion(placeholder(in: context))
+            return
+        }
+        completion(entry(at: Date(), snapshot: HorizonWidgetSnapshot.read()))
+    }
+
+    /// One entry now and one at each of the next 7 midnights, so the count
+    /// rolls over on its own; the app reloads the timeline whenever its rows
+    /// change, and `.atEnd` asks again after a week.
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NextUpEntry>) -> Void) {
+        let snapshot = HorizonWidgetSnapshot.read()
+        let now = Date()
+        let dates = [now] + HorizonWidgetSnapshot.nextMidnights(after: now, count: 7)
+        completion(Timeline(entries: dates.map { entry(at: $0, snapshot: snapshot) }, policy: .atEnd))
+    }
+
+    private func entry(at date: Date, snapshot: HorizonWidgetSnapshot?) -> NextUpEntry {
+        NextUpEntry(date: date, display: HorizonWidgetSnapshot.display(snapshot, at: date))
+    }
+
+    static let sample = HorizonWidgetSnapshot.Item(
+        id: "sample", title: "Maui", day: HorizonWidgetSnapshot.dayString(Date()), endDay: nil,
+        badge: "Trip", systemImage: "airplane", link: nil)
+}
+
+// MARK: - Views
+
+private let brand = Color(red: 0.200, green: 0.549, blue: 0.722)
+
+private struct NextUpBackground: View {
+    var body: some View {
+        LinearGradient(colors: [brand, brand.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+struct NextUpView: View {
+    let entry: NextUpEntry
+
+    var body: some View {
+        switch entry.display {
+        case .signedOut:
+            message(symbol: "sun.horizon.fill", title: "Horizon", detail: "Open Horizon to sign in.")
+        case .empty(let stale):
+            message(symbol: "sun.horizon.fill", title: "Nothing coming up",
+                    detail: stale ? "Open Horizon to refresh." : "Plan something in Horizon.")
+        case .countdown(let item, let daysAway, let daysLeft, let stale):
+            countdown(item: item, daysAway: daysAway, daysLeft: daysLeft, stale: stale)
+        }
+    }
+
+    private func countdown(item: HorizonWidgetSnapshot.Item, daysAway: Int, daysLeft: Int?, stale: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: item.systemImage)
+                Text(item.badge.uppercased())
+                    .lineLimit(1)
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+
+            Spacer(minLength: 0)
+
+            Text(bigNumber(daysAway: daysAway, daysLeft: daysLeft))
+                .font(.system(size: 44, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .contentTransition(.numericText())
+            Text(caption(daysAway: daysAway, daysLeft: daysLeft))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+
+            Text(item.title)
+                .font(.headline)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+
+            if stale {
+                Text("Open Horizon to refresh")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func bigNumber(daysAway: Int, daysLeft: Int?) -> String {
+        HorizonWidgetSnapshot.labels(daysAway: daysAway, daysLeft: daysLeft).big
+    }
+
+    private func caption(daysAway: Int, daysLeft: Int?) -> String {
+        HorizonWidgetSnapshot.labels(daysAway: daysAway, daysLeft: daysLeft).caption
+    }
+
+    private func message(symbol: String, title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: symbol).font(.title2)
+            Spacer(minLength: 0)
+            Text(title).font(.headline).lineLimit(2)
+            Text(detail).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(3)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}

@@ -158,6 +158,8 @@ struct SettingsView: View {
     @State private var showTemplates = false
     @State private var showTravelers = false
     @AppStorage("notifications.enabled") private var notificationsEnabled = true
+    /// horizon#5: default OFF until the on-device eval passes its gate.
+    @AppStorage(CaptureRouter.onDeviceDefaultsKey) private var captureOnDevice = false
 
     var body: some View {
         NavigationStack {
@@ -186,6 +188,13 @@ struct SettingsView: View {
                         showTemplates = true
                     } label: {
                         Label("Packing Templates", systemImage: "suitcase.fill")
+                    }
+                }
+                if OnDeviceCaptureParser.isAvailable {
+                    Section {
+                        Toggle("Read Quick Add on this device", isOn: $captureOnDevice)
+                    } footer: {
+                        Text("Uses Apple Intelligence to sort your note without sending it to a server. If it can’t, the note goes to the server as before. Experimental.")
                     }
                 }
                 Section("Account") {

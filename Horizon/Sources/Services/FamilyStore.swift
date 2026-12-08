@@ -22,6 +22,9 @@ final class FamilyStore {
     /// that decides "this name is not on the roster" must check it first: an
     /// empty or failed roster says nothing about who is on it.
     var rosterLoaded: Bool { freshness.hasLoaded }
+    /// The same fact, observed (`freshness` is not), so the widget can wait for
+    /// birthdays before publishing.
+    private(set) var hasLoaded = false
 
     /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
     func refreshIfStale(maxAge: TimeInterval = 60) async {
@@ -65,6 +68,7 @@ final class FamilyStore {
             currentMember = me
             members = roster
             lastLoadFailure = nil
+            hasLoaded = true
             freshness.markLoaded()
         } catch {
             guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
@@ -80,6 +84,7 @@ final class FamilyStore {
         members = []
         relationships = []
         lastLoadFailure = nil
+        hasLoaded = false
     }
 
     func memberName(id: UUID) -> String? {

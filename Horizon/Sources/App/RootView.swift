@@ -58,6 +58,15 @@ struct RootView: View {
         return authStore.isSignedIn
     }
 
+    /// The launch read of the stored session has happened; before it, a nil
+    /// session is "unknown", not "signed out" (`AccountPublishGate`).
+    private var authResolved: Bool {
+        #if DEBUG
+        if DemoMode.isActive { return true }
+        #endif
+        return authStore.authResolved
+    }
+
     var body: some View {
         Group {
             if showsApp {
@@ -85,6 +94,10 @@ struct RootView: View {
             if phase == .active { PerfProbe.scheduleForegroundDump() }
         }
         #endif
+        .background { WidgetPublisher(isShowingAccount: showsApp, authResolved: authResolved,
+                                     sessionUnavailable: authStore.storedSessionUnavailable) }
+        .background { SpotlightPublisher(isShowingAccount: showsApp, authResolved: authResolved,
+                                        sessionUnavailable: authStore.storedSessionUnavailable) }
         .biometricOfferAlert(authStore)
         .onOpenURL { deepLink.handle($0) }
         // Present a deep-linked trip from any tab once it's loaded.
@@ -151,5 +164,7 @@ struct RootView: View {
         travelerProfiles.resetForAccountChange()
         dashboard.resetForAccountChange()
         ActionErrors.shared.clear()
+        WidgetSync.clear()                 // the widget must not keep the old account's plans
+        SpotlightIndex.clear()             // nor Spotlight its trips and places (horizon#6)
     }
 }

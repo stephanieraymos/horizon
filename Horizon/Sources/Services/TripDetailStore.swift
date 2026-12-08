@@ -35,9 +35,13 @@ final class TripDetailStore {
     /// A failed USER action: kept in `errorMessage` and shown once through
     /// ActionErrors (no view reads `errorMessage`, so this is the only alert).
     /// Background fetches stay silent and never come through here.
-    private func failed(_ action: String, _ error: Error) {
+    /// False when the caller reports failures its own way: an App Intent throws,
+    /// so Siri says it, and an in-app alert on top would report it twice.
+    @ObservationIgnored var reportsFailures = true
+
+    func failed(_ action: String, _ error: Error) {
         errorMessage = error.localizedDescription
-        ActionErrors.shared.report(action, error)
+        if reportsFailures { ActionErrors.shared.report(action, error) }
     }
 
     private struct IDRow: Decodable { let id: UUID }

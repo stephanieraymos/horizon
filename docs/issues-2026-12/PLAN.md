@@ -37,9 +37,9 @@ Statuses: todo / in progress / done (closed) / open: device check
 | 2 | popcorn#38 | Movie dates in both apps | open: device check | 39178a3; needs live round trip + Mac |
 | 2 | horizon#14 | Pick a movie on a date | open: device check | 12b1822; needs live save + saved cards + Mac |
 | 2 | popcorn#39 | Prep flag and catch-up prompt | open: device check | 39178a3; needs live catch-up prompt + Mac |
-| 3 | horizon#11 | Unknown blocks, no blind overwrite | todo | probably done in 13a114f; verify |
-| 3 | horizon#12 | Smaller editor gaps | todo | |
-| 3 | horizon#13 | Lost text after Return | todo | |
+| 3 | horizon#11 | Unknown blocks, no blind overwrite | done (closed) | d9ce724 |
+| 3 | horizon#12 | Smaller editor gaps | done (closed) | d9ce724 |
+| 3 | horizon#13 | Lost text after Return | done (closed) | d9ce724 |
 | 4 | horizon#2 | Orbit operating standard | todo | |
 | 4 | horizon#7 | Trip expenses RLS | todo | |
 | 4 | horizon#10 | Face ID / Touch ID, save password | todo | device check |
@@ -60,3 +60,4 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - [ ] Movie dates: in Popcorn plan a date on Dune: Part Three, accept the catch-up prompt, check the Prep badge and Watch Together; open Horizon and see poster + title; edit notes there and confirm the movie stays. (popcorn#38, #39, horizon#14)
 - [ ] Movie dates: pick a movie for a date made in Horizon, then open Popcorn; the prompt should appear once. Try "Remove date" once by hand.
 - [ ] Mac: click through the date sheet, banner, picker and cards.
+- [ ] Trip notes on your phone: type fast across Return, leave with unsaved text and come back. Follow-up horizon#15: fast text lands in the previous block.

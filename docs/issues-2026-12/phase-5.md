@@ -14,4 +14,7 @@
 - Code review passed, committed, pushed; PLAN.md updated.
 
 ## Results
-(filled in when the phase lands)
+Landed in c69257b, pushed, not shipped. 200 tests (1 skipped), iOS simulator and Mac Catalyst builds.
+- Signed device build fails until the App Group is registered. If not done by ship time, switch the widget off.
+- Review found and fixed: signed-out message when offline, widget and Spotlight cleared at launch, date edge cases.
+- On-device accuracy unmeasured. All three tickets open.

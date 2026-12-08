@@ -12,7 +12,7 @@
 ## Her decisions
 | Topic | Decision |
 |---|---|
-| Explore tickets (Horizon #3 #5 #6) | Build all three; Anthropic stays as capture fallback |
+| open: device check | c69257b |
 | Trip expenses RLS (Horizon #7) | Family reads all, writes own (`logged_by`), admin all |
 | Movie date companion | Optional "going with" picker (small migration) |
 | Horizon movie picker | Whole Popcorn library; in-theater and want-to-watch first |
@@ -64,3 +64,8 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - [ ] Face ID sign-in on your phone: sign in with the password, accept the offer, sign out, use the button. (horizon#10)
 - [ ] Trip expenses: as a non-admin family login, see all, edit only your own; Glade still saves expenses. (horizon#7)
 - [ ] Decide: is there a web domain for Apple Passwords saving? (horizon#10)
+- [ ] **Before shipping Horizon:** register App Group `group.com.stephanieraymos.horizon` for the app and `.widget` ids. (horizon#3)
+- [ ] Widget on Home Screen and CarPlay Simulator. (horizon#3)
+- [ ] Turn on "Read Quick Add on this device" and judge a few real notes. (horizon#5)
+- [ ] Siri, Shortcuts, Spotlight on the phone. (horizon#6)
+

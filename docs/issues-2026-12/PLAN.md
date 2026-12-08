@@ -1,0 +1,58 @@
+# Popcorn + Horizon issue sweep (December 2026)
+
+20 open issues on 2026-12-08. Work one phase at a time: implement, verify, code review, commit, push, update this file, comment/close.
+
+## Rules for this sweep
+- Migrations, commits and pushes are approved as we go.
+- Close a ticket once its commit is pushed and its acceptance criteria are verified. Do not wait for her testing.
+- Tickets that need her physical iPhone Duo (Horizon #4 #6 #8 #9 #10, Popcorn #32) stay **open** with a comment listing the check. Commit with `Refs`, not `Fixes`.
+- Already resolved or not fixable: comment, close, record the reason here.
+- One TestFlight ship per app at the very end, iOS first, then Mac.
+
+## Her decisions
+| Topic | Decision |
+|---|---|
+| Explore tickets (Horizon #3 #5 #6) | Build all three; Anthropic stays as capture fallback |
+| Trip expenses RLS (Horizon #7) | Family reads all, writes own (`logged_by`), admin all |
+| Movie date companion | Optional "going with" picker (small migration) |
+| Horizon movie picker | Whole Popcorn library; in-theater and want-to-watch first |
+| Series prep prompt (Popcorn #39) | On saving the date (or next open for Horizon-made dates) |
+| Prep badge | Clears after the date and/or after the prep movie is watched |
+
+## Defaults chosen by Claude (change if wanted)
+- Series asks show as individual ask rows.
+- The "request the rest" offer appears only right after sending.
+- Series grouping also applies to the Watched tab.
+- The UI says "series", never "collection" (collections are her custom lists).
+
+## Status
+Statuses: todo / in progress / done (closed) / open: device check
+
+| Phase | Ticket | Title | Status | Notes |
+|---|---|---|---|---|
+| 1 | popcorn#34 | Know which movies belong to a series | todo | |
+| 1 | popcorn#35 | Suggest the rest of a series on add | todo | |
+| 1 | popcorn#36 | Offer to request the rest of a series | todo | |
+| 1 | popcorn#37 | Group series in the library | todo | |
+| 2 | popcorn#38 | Movie dates in both apps | todo | |
+| 2 | horizon#14 | Pick a movie on a date | todo | |
+| 2 | popcorn#39 | Prep flag and catch-up prompt | todo | |
+| 3 | horizon#11 | Unknown blocks, no blind overwrite | todo | probably done in 13a114f; verify |
+| 3 | horizon#12 | Smaller editor gaps | todo | |
+| 3 | horizon#13 | Lost text after Return | todo | |
+| 4 | horizon#2 | Orbit operating standard | todo | |
+| 4 | horizon#7 | Trip expenses RLS | todo | |
+| 4 | horizon#10 | Face ID / Touch ID, save password | todo | device check |
+| 5 | horizon#3 | Small countdown widget | todo | |
+| 5 | horizon#5 | On-device capture parsing first | todo | |
+| 5 | horizon#6 | App Intents / Shortcuts / Spotlight | todo | device check |
+| 6 | horizon#4 | iPhone Duo readiness | todo | device check |
+| 6 | horizon#8 | Duo audit hits | todo | device check |
+| 6 | horizon#9 | Duo optimization | todo | device check |
+| 6 | popcorn#32 | Duo toolbar buttons | todo | device check |
+| 7 | ship | Popcorn and Horizon, iOS then Mac | todo | |
+
+Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hold the full acceptance criteria.
+
+## Device checklist for her
+(filled in as phases land)

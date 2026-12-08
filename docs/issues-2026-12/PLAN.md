@@ -30,10 +30,10 @@ Statuses: todo / in progress / done (closed) / open: device check
 
 | Phase | Ticket | Title | Status | Notes |
 |---|---|---|---|---|
-| 1 | popcorn#34 | Know which movies belong to a series | todo | |
-| 1 | popcorn#35 | Suggest the rest of a series on add | todo | |
-| 1 | popcorn#36 | Offer to request the rest of a series | todo | |
-| 1 | popcorn#37 | Group series in the library | todo | |
+| 1 | popcorn#34 | Know which movies belong to a series | open: device check | de37110; needs Mac click-through + live write after ship |
+| 1 | popcorn#35 | Suggest the rest of a series on add | open: device check | de37110; needs Mac click-through |
+| 1 | popcorn#36 | Offer to request the rest of a series | open: device check | de37110; needs Mac click-through |
+| 1 | popcorn#37 | Group series in the library | open: device check | de37110; needs Mac click-through |
 | 2 | popcorn#38 | Movie dates in both apps | todo | |
 | 2 | horizon#14 | Pick a movie on a date | todo | |
 | 2 | popcorn#39 | Prep flag and catch-up prompt | todo | |
@@ -56,3 +56,4 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 
 ## Device checklist for her
 (filled in as phases land)
+- popcorn#34-#37 on Mac (demo or real): series picker, ask-for-the-rest offer, Library Group by Series (list and sliders), series page.

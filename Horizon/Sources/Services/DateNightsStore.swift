@@ -31,12 +31,26 @@ final class DateNightsStore {
             .sorted { ($0.scheduledAt ?? .distantPast) > ($1.scheduledAt ?? .distantPast) }
     }
 
+    /// The load on the wire. A second caller (appear + foreground, a remount) joins
+    /// it instead of sending another request.
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+
+    /// Publishes only a successful answer: a failure keeps the rows already shown.
     func load() async {
+        if let loadTask { await loadTask.value; return }
+        let task = Task { await performLoad() }
+        loadTask = task
+        await task.value
+        loadTask = nil
+    }
+
+    private func performLoad() async {
         do {
             dates = try await supabase
                 .from("fam_dates")
                 .select()
                 .order("scheduled_at", ascending: false)
+                .limit(500)
                 .execute()
                 .value
         } catch {
@@ -45,39 +59,8 @@ final class DateNightsStore {
     }
 
     @discardableResult
-    func save(_ date: DateNight) async -> Bool {
-        struct DateUpsert: Encodable {
-            let id: UUID
-            let family_id: UUID
-            let title: String
-            let category: String?
-            let destinations: [DateNightDestination]?
-            let est_cost: Double?
-            let notes: String?
-            let idea_only: Bool
-            let scheduled_at: Date?
-            let rating: Int?
-            let review_notes: String?
-            let photo_url: String?
-            let movie_id: UUID?
-            let created_by: UUID?
-        }
-        let payload = DateUpsert(
-            id: date.id,
-            family_id: date.familyID,
-            title: date.title,
-            category: date.category,
-            destinations: date.destinations?.isEmpty == false ? date.destinations : nil,
-            est_cost: date.estCost,
-            notes: date.notes,
-            idea_only: date.ideaOnly,
-            scheduled_at: date.scheduledAt,
-            rating: date.rating,
-            review_notes: date.reviewNotes,
-            photo_url: date.photoURL,
-            movie_id: date.movieID,
-            created_by: date.createdBy
-        )
+    func save(_ date: DateNight, movieChanged: Bool) async -> Bool {
+        let payload = DateUpsert(date: date, movieChanged: movieChanged)
         do {
             let saved: DateNight = try await supabase
                 .from("fam_dates")
@@ -98,12 +81,26 @@ final class DateNightsStore {
         }
     }
 
-    func delete(_ date: DateNight) async {
+    @discardableResult
+    func delete(_ date: DateNight) async -> Bool {
+        struct Deleted: Decodable { let id: UUID }
         do {
-            try await supabase.from("fam_dates").delete().eq("id", value: date.id).execute()
+            let deleted: [Deleted] = try await supabase.from("fam_dates")
+                .delete()
+                .eq("id", value: date.id)
+                .select("id")
+                .execute()
+                .value
+            // RLS refuses by matching no rows, not by erroring.
+            guard !deleted.isEmpty else {
+                self.error = "This date couldn't be deleted."
+                return false
+            }
             dates.removeAll { $0.id == date.id }
+            return true
         } catch {
             self.error = error.localizedDescription
+            return false
         }
     }
 }

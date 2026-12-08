@@ -4,10 +4,13 @@ import SwiftUI
 /// Stops map to the shared `fam_places` library.
 struct DatesView: View {
     @Environment(DateNightsStore.self) private var dates
+    @Environment(DateMoviesStore.self) private var movies
     @Environment(FamilyStore.self) private var family
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var editing: DateNight?
     @State private var creating = false
+    @State private var deleteFailed = false
 
     // Bare root — AppShell owns this tab's NavigationStack.
     var body: some View {
@@ -20,28 +23,31 @@ struct DatesView: View {
                             if !dates.upcoming.isEmpty {
                                 sectionHeader("Upcoming", systemImage: "heart.fill", color: .pink)
                                 if let hero = dates.upcoming.first {
-                                    card(hero) { HeroDateCard(date: hero) }
+                                    card(hero) { HeroDateCard(date: hero, movie: movies.movie(hero.movieID)) }
                                 }
                                 ForEach(Array(dates.upcoming.dropFirst())) { d in
-                                    card(d) { DateCard(date: d) }
+                                    card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) }
                                 }
                             }
                             if !dates.ideas.isEmpty {
                                 sectionHeader("Ideas", systemImage: "lightbulb.fill", color: .yellow)
                                     .padding(.top, 6)
-                                ForEach(dates.ideas) { d in card(d) { DateCard(date: d) } }
+                                ForEach(dates.ideas) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
                             }
                             if !dates.past.isEmpty {
                                 sectionHeader("Memories", systemImage: "sparkles", color: Theme.Colors.brand)
                                     .padding(.top, 6)
-                                ForEach(dates.past) { d in card(d) { DateCard(date: d) } }
+                                ForEach(dates.past) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
                             }
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 10)
                     }
                     .background(Color(.systemGroupedBackground).ignoresSafeArea())
-                    .refreshable { await dates.load() }
+                    .refreshable {
+                        await dates.load()
+                        await movies.resolve(ids: linkedMovieIDs, force: true)
+                    }
                 }
             }
             .navigationTitle("Dates")
@@ -50,10 +56,25 @@ struct DatesView: View {
                     Button { creating = true } label: { Label("New date", systemImage: "plus") }
                 }
             }
-            .task { if dates.dates.isEmpty { await dates.load() } }
+            // Every appear and every return to the foreground, not only when empty: a
+            // date planned in Popcorn otherwise never showed without a pull-to-refresh.
+            // `load()` is single-flight and keeps the shown rows on a failure.
+            .task { await dates.load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await dates.load() }
+            }
+            .task(id: linkedMovieIDs) { await movies.resolve(ids: linkedMovieIDs) }
+            .alert("Couldn't delete", isPresented: $deleteFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(dates.error ?? "")
+            }
             .sheet(item: $editing) { DateNightEditView(existing: $0) }
             .sheet(isPresented: $creating) { DateNightEditView(existing: nil) }
     }
+
+    private var linkedMovieIDs: [UUID] { dates.dates.compactMap(\.movieID) }
 
     private func card<Content: View>(_ d: DateNight, @ViewBuilder _ content: () -> Content) -> some View {
         Button { editing = d } label: { content() }
@@ -61,7 +82,7 @@ struct DatesView: View {
             .contextMenu {
                 Button("Edit", systemImage: "pencil") { editing = d }
                 Button("Delete", systemImage: "trash", role: .destructive) {
-                    Task { await dates.delete(d) }
+                    Task { if await !dates.delete(d) { deleteFailed = true } }
                 }
             }
     }
@@ -120,6 +141,7 @@ private func dateCountdownText(_ when: Date?) -> String? {
 /// countdown pill, so the "what's next" jumps out.
 private struct HeroDateCard: View {
     let date: DateNight
+    let movie: DateMovie?
     private var style: (icon: String, color: Color) { dateCategoryStyle(date.category) }
 
     var body: some View {
@@ -142,25 +164,39 @@ private struct HeroDateCard: View {
                     }
                 }
                 Spacer(minLength: 24)
-                Text(date.title).font(.title2.bold()).foregroundStyle(.white).lineLimit(2)
-                if date.primaryLocationName != nil || date.scheduledAt != nil {
-                    HStack(spacing: 12) {
-                        if let loc = date.primaryLocationName {
-                            Label(loc, systemImage: "mappin.and.ellipse").lineLimit(1)
+                HStack(alignment: .bottom, spacing: 12) {
+                    if let movie {
+                        MoviePoster(urlString: movie.posterURL, width: 56)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(date.title).font(.title2.bold()).foregroundStyle(.white).lineLimit(2)
+                        if let title = movie?.title(besides: date.title) {
+                            Label(title, systemImage: "film")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .lineLimit(1)
                         }
-                        if let when = date.scheduledAt {
-                            Label(when.formatted(.dateTime.weekday(.abbreviated).hour().minute()),
-                                  systemImage: "clock")
+                        if date.primaryLocationName != nil || date.scheduledAt != nil {
+                            HStack(spacing: 12) {
+                                if let loc = date.primaryLocationName {
+                                    Label(loc, systemImage: "mappin.and.ellipse").lineLimit(1)
+                                }
+                                if let when = date.scheduledAt {
+                                    Label(when.formatted(.dateTime.weekday(.abbreviated).hour().minute()),
+                                          systemImage: "clock")
+                                }
+                            }
+                            .font(.caption).foregroundStyle(.white.opacity(0.95))
+                            .padding(.top, 4)
                         }
                     }
-                    .font(.caption).foregroundStyle(.white.opacity(0.95))
-                    .padding(.top, 4)
                 }
             }
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .frame(height: 160)
+        // A poster plus a two-line title can need more than the plain card.
+        .frame(height: movie == nil ? 160 : nil)
+        .frame(minHeight: 160)
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .shadow(color: style.color.opacity(0.35), radius: 10, x: 0, y: 5)
     }
@@ -169,19 +205,28 @@ private struct HeroDateCard: View {
 /// Standard elevated card for upcoming (beyond the hero), ideas, and memories.
 private struct DateCard: View {
     let date: DateNight
+    let movie: DateMovie?
     private var style: (icon: String, color: Color) { dateCategoryStyle(date.category) }
 
     var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(style.color.opacity(0.15))
-                Image(systemName: style.icon).font(.title3).foregroundStyle(style.color)
+            if let movie {
+                MoviePoster(urlString: movie.posterURL, width: 46)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12).fill(style.color.opacity(0.15))
+                    Image(systemName: style.icon).font(.title3).foregroundStyle(style.color)
+                }
+                .frame(width: 46, height: 46)
             }
-            .frame(width: 46, height: 46)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(date.title).font(.headline).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                if let title = movie?.title(besides: date.title) {
+                    Label(title, systemImage: "film")
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
                 FlowLayout(spacing: 6) {
                     if let cat = date.category {
                         Text(cat).font(.caption2.weight(.medium))
@@ -235,6 +280,7 @@ struct DateNightEditView: View {
     let existing: DateNight?
 
     @Environment(DateNightsStore.self) private var dates
+    @Environment(DateMoviesStore.self) private var movies
     @Environment(FamilyStore.self) private var family
     @Environment(TripsStore.self) private var trips
     @Environment(\.dismiss) private var dismiss
@@ -250,6 +296,11 @@ struct DateNightEditView: View {
     @State private var reviewNotes = ""
     @State private var isSaving = false
 
+    @State private var seeded = false
+    @State private var movieID: UUID?
+    @State private var pickingMovie = false
+    @State private var deleteFailed = false
+
     // Location search sheet
     @State private var addingLocation = false
 
@@ -262,6 +313,14 @@ struct DateNightEditView: View {
                         ForEach(DateNightCategory.allCases, id: \.self) { c in
                             Text(c.rawValue).tag(c.rawValue)
                         }
+                    }
+                }
+
+                Section("Movie") {
+                    Button { pickingMovie = true } label: { movieRow }
+                        .buttonStyle(.plain)
+                    if movieID != nil {
+                        Button("Remove movie", role: .destructive) { movieID = nil }
                     }
                 }
 
@@ -343,11 +402,19 @@ struct DateNightEditView: View {
                     Section {
                         Button("Delete", role: .destructive) {
                             if let existing {
-                                Task { await dates.delete(existing); dismiss() }
+                                Task {
+                                    if await dates.delete(existing) { dismiss() } else { deleteFailed = true }
+                                }
                             }
                         }
                     }
                 }
+            }
+            .sheet(isPresented: $pickingMovie) { DateMoviePicker(selection: $movieID) }
+            .alert("Couldn't delete", isPresented: $deleteFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(dates.error ?? "")
             }
             .navigationTitle(existing == nil ? "New Date" : "Edit Date")
             .navigationBarTitleDisplayMode(.inline)
@@ -365,6 +432,8 @@ struct DateNightEditView: View {
             .environment(\.editMode, .constant(.active))
         }
         .onAppear {
+            guard !seeded else { return }
+            seeded = true
             if let e = existing {
                 title    = e.title
                 category = e.category ?? DateNightCategory.dinner.rawValue
@@ -376,7 +445,11 @@ struct DateNightEditView: View {
                 if let s = e.scheduledAt { hasSchedule = true; scheduledAt = s }
                 rating = e.rating ?? 0
                 reviewNotes = e.reviewNotes ?? ""
+                movieID = e.movieID
             }
+        }
+        .task {
+            if let id = existing?.movieID { await movies.resolve(ids: [id]) }
         }
         .sheet(isPresented: $addingLocation) {
             LocationSearchSheet { result in
@@ -401,6 +474,25 @@ struct DateNightEditView: View {
         }
     }
 
+    private var movieRow: some View {
+        HStack(spacing: 10) {
+            if let movie = movies.movie(movieID) {
+                MoviePoster(urlString: movie.posterURL, width: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(movie.title).font(.subheadline)
+                    if let year = movie.year {
+                        Text(String(year)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Label(movieID == nil ? "Choose a movie" : "Linked movie", systemImage: "film")
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+    }
+
     private func save() async {
         guard let familyID = family.familyID else { return }
         isSaving = true
@@ -417,12 +509,12 @@ struct DateNightEditView: View {
             rating: rating == 0 ? nil : rating,
             reviewNotes: reviewNotes.isEmpty ? nil : reviewNotes,
             photoURL: existing?.photoURL,
-            movieID: existing?.movieID,
+            movieID: movieID,
             createdBy: existing?.createdBy ?? family.currentMember?.userID,
             createdAt: existing?.createdAt ?? Date(),
             updatedAt: Date()
         )
-        let ok = await dates.save(d)
+        let ok = await dates.save(d, movieChanged: movieID != existing?.movieID)
         isSaving = false
         if ok { dismiss() }
     }

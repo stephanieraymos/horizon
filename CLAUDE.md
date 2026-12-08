@@ -243,3 +243,17 @@ list's 760 pt readable width, so it is the card's shape at any text size / on iP
 detail's photo preview is deliberately the small card's height (148) so Reframe
 previews the card's framing; the large "Next up" card (196) frames slightly
 differently, since focus is a fraction of the spare area, not a point.
+
+## `fam_dates` is shared with Popcorn (horizon / popcorn#38-39, 2026-12-08)
+
+- **Column ownership:** Popcorn writes `prep_movie_ids`, `prep_prompted_at` and
+  `with_person_ids` (the movie-date prep). Horizon's `DateUpsert` never encodes those three
+  keys, and sends `movie_id` only when the movie actually changed (`movieChanged:`). A
+  Horizon save must never null them; do not switch to encoding the whole `DateNight`.
+- **RLS is admin-only** (`fam_is_admin()`), and a refusal is 200 with zero rows, no error.
+  Every write ends in `.select()` and treats an empty answer as refused.
+- **The Dates tab reloads on every appear and on `scenePhase == .active`**, because a date
+  planned in Popcorn otherwise never appeared without a pull-to-refresh. `DateNightsStore.load()`
+  is single-flight (a second caller joins the running task) and publishes only on success.
+- Toolchain: the installed **iOS 27.2 simulator is a beta seed where `Date >=` / `<=` crash**
+  (the back-deployed symbol is missing). It is not an app bug; run unit tests on 27.1 or 27.0.

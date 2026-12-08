@@ -27,9 +27,8 @@ struct DateNightDestination: Codable, Identifiable, Hashable {
 // MARK: - DateNight
 
 /// A planned or completed date, from a saved idea → scheduled outing → rated
-/// memory. Shares the `fam_dates` table with TheGlade on the same backend.
-/// `movieID` (TheGlade's movie-date link) is preserved on round-trip but has
-/// no UI in Horizon.
+/// memory. Shares the `fam_dates` table with TheGlade and Popcorn on the same
+/// backend. `movieID` links the date to a `fam_movies` row.
 struct DateNight: Codable, Identifiable, Hashable {
     let id: UUID
     let familyID: UUID
@@ -45,9 +44,14 @@ struct DateNight: Codable, Identifiable, Hashable {
     var rating: Int?
     var reviewNotes: String?
     var photoURL: String?
-    /// TheGlade-only link to a movie in the watch list. Preserved on save so
-    /// editing a movie-date in Horizon doesn't drop the link.
+    /// Link to the movie this date is for. Written only when the form changes
+    /// it (see `DateUpsert`).
     var movieID: UUID?
+    /// Popcorn's columns (who's going, catch-up prep). Read-only here:
+    /// `DateUpsert` never sends them.
+    private(set) var withPersonIDs: [UUID] = []
+    private(set) var prepMovieIDs: [UUID] = []
+    private(set) var prepPromptedAt: Date?
     var createdBy: UUID?
     let createdAt: Date
     let updatedAt: Date
@@ -81,6 +85,9 @@ struct DateNight: Codable, Identifiable, Hashable {
         case reviewNotes = "review_notes"
         case photoURL = "photo_url"
         case movieID = "movie_id"
+        case withPersonIDs = "with_person_ids"
+        case prepMovieIDs = "prep_movie_ids"
+        case prepPromptedAt = "prep_prompted_at"
         case createdBy = "created_by"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -137,9 +144,42 @@ struct DateNight: Codable, Identifiable, Hashable {
         reviewNotes     = try c.decodeIfPresent(String.self, forKey: .reviewNotes)
         photoURL        = try c.decodeIfPresent(String.self, forKey: .photoURL)
         movieID         = try c.decodeIfPresent(UUID.self, forKey: .movieID)
+        withPersonIDs   = try c.decodeIfPresent([UUID].self, forKey: .withPersonIDs) ?? []
+        prepMovieIDs    = try c.decodeIfPresent([UUID].self, forKey: .prepMovieIDs) ?? []
+        prepPromptedAt  = try c.decodeIfPresent(Date.self, forKey: .prepPromptedAt)
         createdBy       = try c.decodeIfPresent(UUID.self, forKey: .createdBy)
         createdAt       = try c.decode(Date.self, forKey: .createdAt)
         updatedAt       = try c.decode(Date.self, forKey: .updatedAt)
+    }
+}
+
+// MARK: - Write payload
+
+/// What Horizon writes to `fam_dates`. A nil optional is left out of the body, so
+/// the upsert leaves that column alone. `movie_id` is the exception: it is sent
+/// only when the form changed it, with an explicit null on clear, so saving a
+/// stale copy never drops a link set elsewhere. Popcorn's columns are never sent.
+struct DateUpsert: Encodable {
+    let date: DateNight
+    let movieChanged: Bool
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: DateNight.CodingKeys.self)
+        try c.encode(date.id, forKey: .id)
+        try c.encode(date.familyID, forKey: .familyID)
+        try c.encode(date.title, forKey: .title)
+        try c.encodeIfPresent(date.category, forKey: .category)
+        try c.encodeIfPresent(date.destinations?.isEmpty == false ? date.destinations : nil,
+                              forKey: .destinations)
+        try c.encodeIfPresent(date.estCost, forKey: .estCost)
+        try c.encodeIfPresent(date.notes, forKey: .notes)
+        try c.encode(date.ideaOnly, forKey: .ideaOnly)
+        try c.encodeIfPresent(date.scheduledAt, forKey: .scheduledAt)
+        try c.encodeIfPresent(date.rating, forKey: .rating)
+        try c.encodeIfPresent(date.reviewNotes, forKey: .reviewNotes)
+        try c.encodeIfPresent(date.photoURL, forKey: .photoURL)
+        if movieChanged { try c.encode(date.movieID, forKey: .movieID) }
+        try c.encodeIfPresent(date.createdBy, forKey: .createdBy)
     }
 }
 

@@ -43,9 +43,9 @@ Statuses: todo / in progress / done (closed) / open: device check
 | 4 | horizon#2 | Orbit operating standard | open: unmeasured | 059bf3b; live request counts not measured |
 | 4 | horizon#7 | Trip expenses RLS | open: device check | 059bf3b; migration applied |
 | 4 | horizon#10 | Face ID / Touch ID, save password | open: device check | 059bf3b; Passwords save needs a web domain |
-| 5 | horizon#3 | Small countdown widget | todo | |
-| 5 | horizon#5 | On-device capture parsing first | todo | |
-| 5 | horizon#6 | App Intents / Shortcuts / Spotlight | todo | device check |
+| 5 | horizon#3 | Small countdown widget | open: device check | c69257b; App Group must be registered before a device build |
+| 5 | horizon#5 | On-device capture parsing first | open: unmeasured | c69257b; switch off by default |
+| 5 | horizon#6 | App Intents / Shortcuts / Spotlight | open: device check | c69257b |
 | 6 | horizon#4 | iPhone Duo readiness | todo | device check |
 | 6 | horizon#8 | Duo audit hits | todo | device check |
 | 6 | horizon#9 | Duo optimization | todo | device check |

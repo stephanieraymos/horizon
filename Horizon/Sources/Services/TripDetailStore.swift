@@ -30,7 +30,13 @@ final class TripDetailStore {
     /// write expenses and splits (`TripExpensePermission`, horizon#7).
     var currentMember: FamilyMember?
 
-    init(tripID: UUID) { self.tripID = tripID }
+    init(tripID: UUID) {
+        self.tripID = tripID
+        #if DEBUG
+        // Signed out, the live fetches return nothing; demo mode shows sample rows.
+        if DemoMode.isActive { fetchSnapshot = { store in DemoMode.detailSnapshot(tripID: store.tripID) } }
+        #endif
+    }
 
     /// A failed USER action: kept in `errorMessage` and shown once through
     /// ActionErrors (no view reads `errorMessage`, so this is the only alert).

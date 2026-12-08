@@ -127,16 +127,16 @@ struct AddPersonSheet: View {
             .navigationTitle("New Person")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
+                    Button("Add", systemImage: "checkmark") {
                         Task {
                             // Stay open on failure (createMember reports it).
                             guard let m = await family.createMember(name: name) else { return }
                             await family.setBucket(m.id, to: bucket)
                             dismiss()
                         }
-                    }
+                    }.horizonToolbarLabel()
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -169,12 +169,12 @@ struct AddRelationshipSheet: View {
             .navigationTitle("\(person.name) is…")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
+                    Button("Add", systemImage: "checkmark") {
                         guard let otherID else { return }
                         Task { if await family.addRelationship(from: person.id, to: otherID, label: label) { dismiss() } }
-                    }
+                    }.horizonToolbarLabel()
                     .disabled(otherID == nil || label.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

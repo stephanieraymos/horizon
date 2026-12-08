@@ -69,7 +69,7 @@ struct DateMoviePicker: View {
             .navigationTitle("Movie")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
             }
         }
         // The date form is permanently in edit mode; this list must not be.

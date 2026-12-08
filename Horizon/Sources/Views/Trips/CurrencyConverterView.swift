@@ -59,7 +59,7 @@ struct CurrencyConverterView: View {
             }
             .navigationTitle("Currency")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() } }
             .task(id: "\(from)|\(to)|\(amountText)") { await convert() }
         }
     }

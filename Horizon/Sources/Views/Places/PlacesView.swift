@@ -109,9 +109,9 @@ struct PlaceDetailView: View {
         #endif
         .toolbar {
             if isNew {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { if await trips.savePlace(draft) { dismiss() } } }
+                    Button("Save", systemImage: "checkmark") { Task { if await trips.savePlace(draft) { dismiss() } } }.horizonToolbarLabel()
                         .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

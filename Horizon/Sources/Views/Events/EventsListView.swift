@@ -25,7 +25,15 @@ struct EventsBoardView: View {
     @State private var typeFilter: TypeFilter = .all
     @State private var statusFilter: TripStatus?
     @State private var showArchived = false
-    @State private var openTrip: Trip?
+    /// Held by MainTabView so the open plan survives a fold (horizon#9).
+    @Environment(ShellContinuity.self) private var continuity
+    private var openTrip: Trip? {
+        get { continuity.openTrip }
+        nonmutating set { continuity.openTrip = newValue }
+    }
+    private var openTripBinding: Binding<Trip?> {
+        Binding(get: { continuity.openTrip }, set: { continuity.openTrip = $0 })
+    }
 
     // One `newKind` sheet covers every plan kind (including Trip) — a second
     // isPresented sheet for the Trip case was a duplicate presentation where
@@ -116,7 +124,7 @@ startTime: trip.startTime,
                         // the `.id` is on the STACK so choosing another plan also
                         // drops anything pushed for the previous one.
                         NavigationStack {
-                            TripDetailView(trip: trip)
+                            TripDetailView(trip: trip, editsAboveShell: true)
                         }
                         .id(trip.id)
                     } else {
@@ -130,17 +138,12 @@ startTime: trip.startTime,
             } else {
                 NavigationStack {
                     contentColumn
-                        .navigationDestination(item: $openTrip) { TripDetailView(trip: $0) }
+                        .navigationDestination(item: openTripBinding) { TripDetailView(trip: $0, editsAboveShell: true) }
                 }
             }
         }
-        .sheet(item: $newKind) { k in
-            if let familyID = family.familyID {
-                TripEditView(trip: Trip(familyID: familyID, name: "", kind: k))
-            } else {
-                Text("Loading your family…").padding()
-            }
-        }
+        // Above the shell so a fold keeps the new plan's draft (horizon#9).
+        .editorAboveShell($newKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
         .sheet(item: $manageSheet) { s in
             NavigationStack {
                 switch s {

@@ -35,6 +35,9 @@ struct CountdownDetailView: View {
     @Environment(EventsStore.self) private var events
     @Environment(FamilyStore.self) private var family
     @Environment(\.dismiss) private var dismiss
+    /// Absent outside `MainTabView`. When present, Edit opens above the shell so
+    /// a fold mid-edit keeps the editor and its draft (horizon#9).
+    @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
 
     @State private var editingTime = false
     @State private var editingNote = false
@@ -52,6 +55,15 @@ struct CountdownDetailView: View {
     /// The small countdown card's height — the SAME @ScaledMetric as
     /// CountdownCard.smallHeight, so preview and card grow together with text size.
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 148
+
+    private func openEditor() {
+        if let continuity { continuity.present(.event(existing: current)) }
+        else { editingCountdown = current }
+    }
+
+    private func popIfDeleted() {
+        if !isFromPeople && !events.events.contains(where: { $0.id == event.id }) { dismiss() }
+    }
 
     /// Always the store's freshest copy, so a time or note saved here shows at once.
     private var current: FamilyEvent {
@@ -161,7 +173,7 @@ struct CountdownDetailView: View {
         .toolbar {
             if canEdit {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Edit") { editingCountdown = current }
+                    Button("Edit", systemImage: "pencil") { openEditor() }.horizonToolbarLabel()
                 }
             }
         }
@@ -194,10 +206,10 @@ struct CountdownDetailView: View {
             }
         }
         // Deleted from the editor: pop once the sheet has finished closing — a pop
-        // issued while it's still animating away can be dropped.
-        .sheet(item: $editingCountdown, onDismiss: {
-            if !isFromPeople && !events.events.contains(where: { $0.id == event.id }) { dismiss() }
-        }) { EventEditView(existing: $0) }
+        // issued while it's still animating away can be dropped. The root editor
+        // reports its close through `editorDismissals`.
+        .sheet(item: $editingCountdown, onDismiss: popIfDeleted) { EventEditView(existing: $0) }
+        .onChange(of: continuity?.editorDismissals) { _, _ in popIfDeleted() }
         .sheet(item: $openedTrip) { trip in
             NavigationStack { TripDetailView(trip: trip) }
         }

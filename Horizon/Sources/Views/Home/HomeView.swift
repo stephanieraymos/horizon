@@ -13,10 +13,14 @@ struct HomeView: View {
     @AppStorage("events.showBirthdays") private var showBirthdays = true
     @AppStorage("events.showHolidays") private var showHolidays = true
 
-    @State private var openTrip: Trip?
-    @State private var openCountdown: CountdownRoute?
+    /// The pushed plan / countdown live in `ShellContinuity`, so a fold pushes
+    /// them again and an editor opened from them (above the shell) keeps its
+    /// screen underneath (horizon#9).
+    private var openTrip: Binding<Trip?> { continuity.pushedTrip(in: .home) }
+    private var openCountdown: Binding<CountdownRoute?> { continuity.pushedCountdown(in: .home) }
     @State private var showSettings = false
-    @State private var showNotes = false
+    /// Held by MainTabView so the Notes sheet survives a fold (horizon#9).
+    @Environment(ShellContinuity.self) private var continuity
     /// Width of the page itself (not the screen), so a narrow Split View window or
     /// a sidebar-narrowed detail column stays single-column.
     @State private var availableWidth: CGFloat = 0
@@ -118,7 +122,10 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button { showNotes = true } label: { Label("Notes", systemImage: "note.text") }
+                        Button {
+                            continuity.openNote = nil
+                            continuity.showsNotes = true
+                        } label: { Label("Notes", systemImage: "note.text") }
                         if !inSidebarShell {
                             Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                         }
@@ -127,10 +134,11 @@ struct HomeView: View {
                     }
                 }
             }
-        .sheet(isPresented: $showNotes) { NotesTabView() }
+        .sheet(isPresented: Binding(get: { continuity.showsNotes },
+                                    set: { continuity.showsNotes = $0 })) { NotesTabView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
-        .navigationDestination(item: $openTrip) { TripDetailView(trip: $0) }
-        .navigationDestination(item: $openCountdown) { route in
+        .navigationDestination(item: openTrip) { TripDetailView(trip: $0, editsAboveShell: true) }
+        .navigationDestination(item: openCountdown) { route in
             CountdownDetailView(event: route.event, isFromPeople: route.isFromPeople)
         }
         .task {
@@ -158,7 +166,7 @@ struct HomeView: View {
     /// Dates scheduled within the next 7 days.
     private var weekDates: [DateNight] {
         let weekOut = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
-        return dates.upcoming.filter { ($0.scheduledAt ?? .distantFuture) <= weekOut }
+        return dates.upcoming.filter { ($0.scheduledAt ?? .distantFuture).isOnOrBefore(weekOut) }
     }
 
     /// Everything counting down — the same list the Countdowns tab shows.
@@ -185,7 +193,7 @@ struct HomeView: View {
     // MARK: Cards
 
     private func nextTripCard(_ trip: Trip) -> some View {
-        NavigationLink { TripDetailView(trip: trip) } label: {
+        Button { openTrip.wrappedValue = trip } label: {
             VStack(alignment: .leading, spacing: 0) {
                 CoverImage(cover: trip.coverPhotoURL,
                            focus: UnitPoint(x: trip.coverFocusX, y: trip.coverFocusY)) {
@@ -321,9 +329,9 @@ struct HomeView: View {
     /// live clock, the time and the note.
     private func open(_ item: Countdown) {
         switch item.source {
-        case .plan(let trip):                       openTrip = trip
-        case .countdown(let e):                     openCountdown = .countdown(e)
-        case .birthday(let e):                      openCountdown = .birthday(e)
+        case .plan(let trip):                       openTrip.wrappedValue = trip
+        case .countdown(let e):                     openCountdown.wrappedValue = .countdown(e)
+        case .birthday(let e):                      openCountdown.wrappedValue = .birthday(e)
         }
     }
 }

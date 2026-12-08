@@ -28,8 +28,23 @@ struct CountdownsView: View {
     @State private var newKind: PlanKind?
     @State private var planFrom: FamilyEvent?
     @State private var openedTrip: Trip?
-    @State private var pushedTrip: Trip?
-    @State private var pushedCountdown: CountdownRoute?
+    @State private var localTrip: Trip?
+    @State private var localCountdown: CountdownRoute?
+    @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
+    /// As a tab root (`pushKey` set) the pushed plan / countdown live in
+    /// `ShellContinuity`, so a fold pushes them again and an editor opened from
+    /// them keeps its screen (horizon#9). Pushed from Home's "See all" it keeps
+    /// them locally: Home's own push is what survives there.
+    var pushKey: HorizonTab? = nil
+
+    private var pushedTrip: Binding<Trip?> {
+        if let pushKey, let continuity { return continuity.pushedTrip(in: pushKey) }
+        return $localTrip
+    }
+    private var pushedCountdown: Binding<CountdownRoute?> {
+        if let pushKey, let continuity { return continuity.pushedCountdown(in: pushKey) }
+        return $localCountdown
+    }
     @State private var showPast = false
     @State private var search = ""
 
@@ -115,15 +130,10 @@ struct CountdownsView: View {
                 }
             }
         }
-        .sheet(isPresented: $isCreatingCountdown) { EventEditView(existing: nil) }
-        .sheet(item: $editing) { EventEditView(existing: $0) }
-        .sheet(item: $newKind) { k in
-            if let familyID = family.familyID {
-                TripEditView(trip: Trip(familyID: familyID, name: "", kind: k))
-            } else {
-                Text("Loading your family…").padding()
-            }
-        }
+        // Editors open above the shell so a fold keeps the draft (horizon#9).
+        .editorAboveShell($isCreatingCountdown) { .event(existing: nil) }
+        .editorAboveShell($editing) { .event(existing: $0) }
+        .editorAboveShell($newKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
         .sheet(item: $openedTrip) { trip in
             NavigationStack { TripDetailView(trip: trip) }
         }
@@ -189,8 +199,10 @@ struct CountdownsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .refreshable { await trips.load(joining: false); await events.load(joining: false) }
-        .navigationDestination(item: $pushedTrip) { TripDetailView(trip: $0) }
-        .navigationDestination(item: $pushedCountdown) { route in
+        .navigationDestination(item: pushedTrip) {
+            TripDetailView(trip: $0, editsAboveShell: pushKey != nil)
+        }
+        .navigationDestination(item: pushedCountdown) { route in
             CountdownDetailView(event: route.event, isFromPeople: route.isFromPeople)
         }
     }
@@ -236,9 +248,9 @@ struct CountdownsView: View {
 
     private func open(_ item: Countdown) {
         switch item.source {
-        case .plan(let trip):   pushedTrip = trip
-        case .countdown(let e): pushedCountdown = .countdown(e)
-        case .birthday(let e):  pushedCountdown = .birthday(e)
+        case .plan(let trip):   pushedTrip.wrappedValue = trip
+        case .countdown(let e): pushedCountdown.wrappedValue = .countdown(e)
+        case .birthday(let e):  pushedCountdown.wrappedValue = .birthday(e)
         }
     }
 
@@ -260,7 +272,7 @@ struct CountdownsView: View {
         Section {
             if showPast || !search.isEmpty {
                 ForEach(pastCountdowns) { e in
-                    Button { pushedCountdown = .countdown(e) } label: {
+                    Button { pushedCountdown.wrappedValue = .countdown(e) } label: {
                         HStack(spacing: 12) {
                             Text(e.emoji?.nilIfBlank ?? "⏳").font(.title3)
                             VStack(alignment: .leading, spacing: 2) {

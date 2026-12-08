@@ -86,9 +86,9 @@ struct CoverCropView: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Save", systemImage: "checkmark") {
                         let f = focus
                         isSaving = true
                         Task {
@@ -96,7 +96,7 @@ struct CoverCropView: View {
                             isSaving = false
                             if ok { dismiss() } else { saveFailed = true }
                         }
-                    }
+                    }.horizonToolbarLabel()
                     .disabled(isSaving)
                 }
             }

@@ -117,7 +117,7 @@ struct EventEditView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {

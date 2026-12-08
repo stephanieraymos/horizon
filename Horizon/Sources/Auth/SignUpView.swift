@@ -75,7 +75,7 @@ struct SignUpView: View {
             .navigationTitle("Create Account")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                 }
             }
             .overlay { if authStore.isLoading { ProgressView() } }

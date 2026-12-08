@@ -45,7 +45,7 @@ struct PackingTemplatesView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
                     Button { newName = ""; newIcon = "suitcase.fill"; creating = true } label: {
                         Image(systemName: "plus")
@@ -191,7 +191,7 @@ struct ApplyTemplateSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task { await apply() }
@@ -244,7 +244,7 @@ struct SaveAsTemplateSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task { await save() }

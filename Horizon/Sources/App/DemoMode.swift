@@ -95,6 +95,40 @@ enum DemoMode {
                         emoji: "✈️", tripID: maui.id),
         ])
     }
+
+    /// What a trip's detail store shows in demo mode, in memory only: reservations and
+    /// itinerary stops with real addresses (so the trip map has pins to geocode) and
+    /// image documents (so Memories has a grid; the tiles stay placeholders, since
+    /// signed out there is no storage to load them from). Writes are not faked.
+    @MainActor
+    static func detailSnapshot(tripID: UUID) -> TripDetailStore.LoadSnapshot {
+        let familyID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let reservations = [
+            Reservation(familyID: familyID, tripID: tripID, type: .lodging, title: "Lakeside Inn",
+                        startAt: today, address: "4081 Lake Tahoe Blvd, South Lake Tahoe, CA", sort: 0),
+            Reservation(familyID: familyID, tripID: tripID, type: .dining, title: "Dinner at the pier",
+                        startAt: cal.date(byAdding: .hour, value: 19, to: today),
+                        address: "1 Ski Run Blvd, South Lake Tahoe, CA", sort: 1),
+        ]
+        let itinerary = (0..<2).map { offset in
+            ItineraryDay(tripID: tripID, dayDate: cal.date(byAdding: .day, value: offset, to: today)!,
+                         activities: [
+                ItineraryActivity(time: "09:00", title: offset == 0 ? "Emerald Bay hike" : "Heavenly gondola",
+                                  locationName: offset == 0 ? "Emerald Bay State Park, CA" : "Heavenly Village, CA"),
+                ItineraryActivity(time: "13:00", title: "Lunch", locationName: nil),
+            ])
+        }
+        let photos = (1...9).map { i in
+            TripDocument(familyID: familyID, tripID: tripID, kind: .other,
+                         storagePath: "demo/memory-\(i).jpg", contentType: "image/jpeg",
+                         title: "Photo \(i)")
+        }
+        return TripDetailStore.LoadSnapshot(
+            reservations: reservations, itinerary: itinerary, packing: [], documents: photos,
+            todos: [], tripPlaces: [], links: [], expenses: ([], []))
+    }
 }
 
 extension FamilyMember {

@@ -278,7 +278,7 @@ private struct AddAttendeeSheet: View {
                         prompt: "Search people")
             .navigationTitle("Add Guest")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() } }
         }
     }
 }

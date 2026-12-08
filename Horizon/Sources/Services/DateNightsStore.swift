@@ -20,7 +20,7 @@ final class DateNightsStore {
     var upcoming: [DateNight] {
         let now = Date()
         return dates
-            .filter { !$0.ideaOnly && ($0.scheduledAt ?? .distantPast) >= now }
+            .filter { !$0.ideaOnly && ($0.scheduledAt ?? .distantPast).isOnOrAfter(now) }
             .sorted { ($0.scheduledAt ?? .distantPast) < ($1.scheduledAt ?? .distantPast) }
     }
     /// Past = scheduled_at < now.

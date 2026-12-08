@@ -48,8 +48,8 @@ enum IntentLogic {
         for trip in dated {
             let start = calendar.startOfDay(for: trip.departDate!)
             let end = calendar.startOfDay(for: trip.returnDate ?? trip.departDate!)
-            guard end >= day else { continue }
-            if start <= day {
+            guard end.isOnOrAfter(day) else { continue }
+            if start.isOnOrBefore(day) {
                 return .underway(trip, daysLeft: days(from: day, to: end, calendar))
             }
             return .upcoming(trip, daysAway: days(from: day, to: start, calendar))
@@ -95,10 +95,10 @@ enum IntentLogic {
         let day = calendar.startOfDay(for: today)
         let start = calendar.startOfDay(for: depart)
         let end = calendar.startOfDay(for: ret ?? depart)
-        guard end >= day else { return .past }
+        guard end.isOnOrAfter(day) else { return .past }
         guard let last = calendar.date(byAdding: .day, value: forecastDays - 1, to: day) else { return .noDates }
         let from = max(start, day)
-        guard from <= last else {
+        guard from.isOnOrBefore(last) else {
             return .tooFar(daysUntilAvailable: days(from: last, to: from, calendar))
         }
         return .forecast(start: from, end: min(end, last))
@@ -173,7 +173,7 @@ enum IntentLogic {
         let day = calendar.startOfDay(for: today)
         let live = trips.filter { !$0.archived }
         func end(_ t: Trip) -> Date? { (t.returnDate ?? t.departDate).map { calendar.startOfDay(for: $0) } }
-        let upcoming = live.filter { end($0).map { $0 >= day } ?? false }
+        let upcoming = live.filter { end($0).map { $0.isOnOrAfter(day) } ?? false }
             .sorted { $0.departDate! < $1.departDate! }
         let someday = live.filter { $0.departDate == nil }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

@@ -59,6 +59,30 @@ as `anchor + rate × weeks − used`; that overstates the balance near the cap.
 - `showsSettings` is cleared when swapping to the tab bar; Home's toolbar hides its Settings item in the sidebar shell (the sidebar has a Settings row).
 - Sidebar rows use `HorizonTab.allCases`, not her saved tab order (`ShellPrefsStore` is only loaded by AppShell). Unverified on a real Duo.
 
+## Folding the Duo: editors, pushes, toolbars, dates (horizon#4/#8/#9, 2026-12-08)
+
+- **An editor that must survive a fold opens through `ShellContinuity.present(...)`** (MainTabView), which
+  shows it from ONE root `.sheet(item: $continuity.editor)` above both shells. A sheet hosted inside a tab
+  dies with the shell swap and takes the draft with it. `present` refuses while an editor is up.
+- **A screen pushed from a tab root keeps its push in `continuity.pushes[tab]`**, so the trip/event under
+  the editor is still there after the swap. After a delete from that editor, pop via `editorDismissals`
+  (CountdownDetailView `popIfDeleted`).
+- **`TripDetailView(trip:editsAboveShell: true)` only where the screen is pushed from a tab root** (Home,
+  Countdowns, Events list); elsewhere its edit sheet stays local.
+- Still LOCAL (lost on a fold, known limitation): EventActions, PlacesView, trip sub-editors
+  (reservation, packing, expenses, documents), Memories, countdown time/note/reframe sheets,
+  CountdownsView's opened-trip sheet, Home "See all" pushes, unsaved text in the Notes tab's editor.
+- **Tabletop (`TabletopFold`) must keep every section of `standardLayout`**: plan above the fold,
+  everything else scrolling below. Triggered only by a horizontal division band, so the book-fold
+  Duo simulator never shows it; `TabletopFoldTests` cover the band maths.
+- **Toolbar and sheet buttons: `Button(title, systemImage:)` + `.horizonToolbarLabel()`**
+  (Shared/ToolbarLabelStyle.swift, `labelStyle(.titleOnly)`). On the Duo 27.1, `.titleAndIcon` and
+  AppShellKit's `toolbarTextStyle()` render icon-only in sheet top bars, so Cancel/Save read as glyphs.
+  Popcorn has the same rule (`popcornToolbarLabel()`).
+- **Never compare Dates with `>=` / `<=`**: the iOS 27.2 simulator crashes in the back-deployed operator
+  (launch SIGSEGV via `FamilyEvent` / `WidgetPublisher`). Use `isOnOrAfter` / `isOnOrBefore`
+  (Models/DateOrder.swift, built on `<`, which is not affected).
+
 ## Split-view detail identity (2026-09-11)
 
 `TripDetailView` owns a whole `TripDetailStore` plus edit/reservation/cover-photo
@@ -287,7 +311,8 @@ differently, since focus is a fraction of the spare area, not a point.
   planned in Popcorn otherwise never appeared without a pull-to-refresh. `DateNightsStore.load()`
   is single-flight (a second caller joins the running task) and publishes only on success.
 - Toolchain: the installed **iOS 27.2 simulator is a beta seed where `Date >=` / `<=` crash**
-  (the back-deployed symbol is missing). It is not an app bug; run unit tests on 27.1 or 27.0.
+  (the back-deployed symbol is missing). App code avoids them (`isOnOrAfter` / `isOnOrBefore`, see
+  "Folding the Duo" above); still run unit tests on 27.1 or 27.0.
 
 ## Phase 4 reliability traps (horizon#2/#7/#10, 2026-12-08)
 

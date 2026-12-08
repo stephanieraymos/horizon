@@ -10,6 +10,12 @@ struct TripDetailView: View {
     @Environment(EventsStore.self) private var events
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    /// Absent when hosted outside `MainTabView` (RootView's deep-link sheet).
+    @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
+    /// True only where this view survives a fold (Plans' list push and detail
+    /// column): the editor then opens above the shell and keeps its draft. In a
+    /// sheet it must stay a local sheet, since a root sheet can't present over one.
+    private let editsAboveShell: Bool
 
     @State private var detail: TripDetailStore
     @State private var showEdit = false
@@ -29,15 +35,124 @@ struct TripDetailView: View {
     @State private var editingStartTime = false
     @State private var saveError: String?
 
-    init(trip: Trip) {
+    init(trip: Trip, editsAboveShell: Bool = false) {
         self.trip = trip
+        self.editsAboveShell = editsAboveShell
         _detail = State(initialValue: TripDetailStore(tripID: trip.id))
+    }
+
+    private func openEditor() {
+        if editsAboveShell, let continuity {
+            continuity.present(.editTrip(current))
+        } else {
+            showEdit = true
+        }
     }
 
     /// Always render the freshest copy from the store (after an edit).
     private var current: Trip { trips.trips.first { $0.id == trip.id } ?? trip }
 
-    var body: some View {
+    /// On an iPhone Duo held half-open like a laptop (tabletop), the fold is a
+    /// horizontal division band across this view: the itinerary goes on the upper
+    /// half and the map and places on the lower half, the same controls as the
+    /// scrolling layout. The decision comes only from the system's reserved
+    /// division region (never the hinge angle, idiom or orientation); flat, closed
+    /// or anywhere else this is the ordinary scrolling page (horizon#9).
+    @ViewBuilder private var foldAwareContent: some View {
+        #if targetEnvironment(macCatalyst)
+        standardLayout
+        #else
+        if #available(iOS 27.1, *) {
+            GeometryReader { proxy in
+                let bands = proxy.reservedRegions(kind: .division)
+                    .filter(\.isActive).map(\.frame)
+                if let fold = TabletopFold(bands: bands, in: proxy.size) {
+                    tabletopLayout(fold)
+                } else {
+                    standardLayout
+                }
+            }
+        } else {
+            standardLayout
+        }
+        #endif
+    }
+
+    /// Every section of the scrolling page stays reachable: the plan (itinerary,
+    /// then bookings) above the fold, and below it the map and places first, then
+    /// everything else in the usual order, scrolling.
+    private func tabletopLayout(_ fold: TabletopFold) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 20) {
+                    itinerarySection
+                    reservationsSection
+                }
+                .padding()
+            }
+            .frame(height: fold.upperHeight)
+            Color.clear.frame(height: fold.bandHeight)
+            ScrollView {
+                VStack(spacing: 20) {
+                    mapAndPlaces
+                    coverBanner
+                    header
+                    aboutSection(includesMapAndPlaces: false)
+                    detailsSection
+                }
+                .padding()
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var mapAndPlaces: some View {
+        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
+        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
+    }
+
+    /// Band A: who, where, weather.
+    private func aboutSection(includesMapAndPlaces: Bool) -> some View {
+        VStack(spacing: 20) {
+            // Trips keep the quick traveler avatars; parties/gatherings get a
+            // full RSVP guest list (invited → going/maybe/declined).
+            if current.kind.isTravel {
+                travelersStrip
+            } else {
+                AttendeesSection(tripID: current.id, familyID: current.familyID,
+                                 peopleLabel: current.kind.peopleLabel,
+                                 travelerNames: current.travelers ?? [])
+            }
+            if !passportWarnings.isEmpty { passportCallout }
+            overview
+            if includesMapAndPlaces { mapAndPlaces }
+            TripWeatherSection(
+                trip: current,
+                destinationName: trips.destination(for: current)?.name ?? current.destination,
+                place: weatherPlace)
+            if current.isSomeday { somedayCallout }
+        }
+    }
+
+    /// Band C: notes, todos, packing, money, documents, links.
+    private var detailsSection: some View {
+        VStack(spacing: 20) {
+            notesSection
+            TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
+            // Packing + travel Documents are trip-only — a party/gathering doesn't
+            // pack a suitcase or need passports/boarding passes.
+            if current.kind.isTravel {
+                TripPackingSection(store: detail, trip: current)
+            }
+            TripMoneySection(store: detail, trip: current, familyID: current.familyID)
+            if current.kind.isTravel {
+                TripDocumentsSection(store: detail, familyID: current.familyID)
+            }
+            TripLinksSection(store: detail, kind: current.kind)
+        }
+    }
+
+    private var standardLayout: some View {
         ScrollView {
             VStack(spacing: 20) {
                 coverBanner
@@ -49,44 +164,12 @@ struct TripDetailView: View {
                 // as before. One set of views either way, so rotating or resizing
                 // never resets a section's state.
                 TripColumnsLayout(allowsColumns: horizontalSizeClass == .regular) {
-                    VStack(spacing: 20) {
-                        // Trips keep the quick traveler avatars; parties/gatherings get a
-                        // full RSVP guest list (invited → going/maybe/declined).
-                        if current.kind.isTravel {
-                            travelersStrip
-                        } else {
-                            AttendeesSection(tripID: current.id, familyID: current.familyID,
-                                             peopleLabel: current.kind.peopleLabel,
-                                             travelerNames: current.travelers ?? [])
-                        }
-                        if !passportWarnings.isEmpty { passportCallout }
-                        overview
-                        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
-                        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
-                        TripWeatherSection(
-                            trip: current,
-                            destinationName: trips.destination(for: current)?.name ?? current.destination,
-                            place: weatherPlace)
-                        if current.isSomeday { somedayCallout }
-                    }
+                    aboutSection(includesMapAndPlaces: true)
                     VStack(spacing: 20) {
                         reservationsSection
                         itinerarySection
                     }
-                    VStack(spacing: 20) {
-                        notesSection
-                        TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
-                        // Packing + travel Documents are trip-only — a party/gathering doesn't
-                        // pack a suitcase or need passports/boarding passes.
-                        if current.kind.isTravel {
-                            TripPackingSection(store: detail, trip: current)
-                        }
-                        TripMoneySection(store: detail, trip: current, familyID: current.familyID)
-                        if current.kind.isTravel {
-                            TripDocumentsSection(store: detail, familyID: current.familyID)
-                        }
-                        TripLinksSection(store: detail, kind: current.kind)
-                    }
+                    detailsSection
                 }
             }
             .padding()
@@ -97,6 +180,10 @@ struct TripDetailView: View {
                                                              : TripColumnsLayout.stackedMax)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    var body: some View {
+        foldAwareContent
         .navigationTitle(current.name)
         #if !targetEnvironment(macCatalyst)
         .navigationBarTitleDisplayMode(.inline)
@@ -111,7 +198,7 @@ struct TripDetailView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Edit \(current.kind.label.lowercased())", systemImage: "pencil") { showEdit = true }
+                    Button("Edit \(current.kind.label.lowercased())", systemImage: "pencil") { openEditor() }
                     if let url = DeepLinkRouter.link(forTrip: current.id) {
                         ShareLink(item: url, subject: Text(current.name),
                                   message: Text("Open “\(current.name)” in Horizon")) {
@@ -543,7 +630,7 @@ startTime: current.startTime,
             Label("This is a someday trip", systemImage: "sparkles").font(.headline)
             Text("Add dates to move it into your upcoming trips.")
                 .font(.callout).foregroundStyle(.secondary)
-            Button("Add dates") { showEdit = true }.buttonStyle(.borderedProminent)
+            Button("Add dates") { openEditor() }.buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity).padding()
         .background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
@@ -647,6 +734,35 @@ startTime: current.startTime,
 }
 
 // MARK: - Layout
+
+/// Where a tabletop fold cuts a view, from the system's active division regions
+/// (frames in the view's own space). Only a band that runs across the view and
+/// leaves a usable half above and below counts; a vertical fold (book posture)
+/// is left to `TripColumnsLayout`. Pure, so it is unit-tested without a Duo.
+struct TabletopFold: Equatable {
+    /// Height of the half above the fold.
+    let upperHeight: CGFloat
+    /// Height of the fold band itself, kept empty.
+    let bandHeight: CGFloat
+
+    /// Smallest half worth laying content into.
+    static let minHalf: CGFloat = 160
+
+    init?(bands: [CGRect], in size: CGSize) {
+        let bounds = CGRect(origin: .zero, size: size)
+        for frame in bands {
+            let band = frame.intersection(bounds)
+            guard !band.isNull, band.width > band.height,
+                  band.width >= bounds.width * 0.9,
+                  band.minY >= Self.minHalf,
+                  bounds.maxY - band.maxY >= Self.minHalf else { continue }
+            upperHeight = band.minY
+            bandHeight = band.height
+            return
+        }
+        return nil
+    }
+}
 
 /// Trip detail's three bands: A (who, where, weather), B (the plan: reservations +
 /// itinerary), C (notes, todos, packing, money, documents, links).

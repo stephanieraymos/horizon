@@ -65,17 +65,12 @@ struct SomedayView: View {
                     WishlistDestinationEditView(destination: Destination(familyID: familyID, name: "", isWishlist: true))
                 }
             }
-            .sheet(isPresented: $newSomedayTrip) {
-                if let familyID = family.familyID {
-                    // A someday trip is just a trip with no dates.
-                    TripEditView(trip: Trip(familyID: familyID, name: ""))
-                }
-            }
-            .sheet(item: $planTripFor) { dest in
-                if let familyID = family.familyID {
-                    TripEditView(trip: Trip(familyID: familyID, name: dest.name,
-                                            destination: dest.name, destinationID: dest.id))
-                }
+            // Above the shell so a fold keeps the draft (horizon#9).
+            // A someday trip is just a trip with no dates.
+            .editorAboveShell($newSomedayTrip) { .newTrip { Trip(familyID: $0, name: "") } }
+            .editorAboveShell($planTripFor) { dest in
+                .newTrip { Trip(familyID: $0, name: dest.name,
+                                destination: dest.name, destinationID: dest.id) }
             }
     }
 
@@ -126,12 +121,12 @@ private struct WishlistDestinationEditView: View {
             }
             .navigationTitle("Wishlist Place")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Save", systemImage: "checkmark") {
                         draft.isWishlist = true
                         Task { if await trips.saveDestination(draft) { dismiss() } }
-                    }
+                    }.horizonToolbarLabel()
                     .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

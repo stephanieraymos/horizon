@@ -46,13 +46,16 @@ Statuses: todo / in progress / done (closed) / open: device check
 | 5 | horizon#3 | Small countdown widget | open: device check | c69257b; App Group must be registered before a device build |
 | 5 | horizon#5 | On-device capture parsing first | open: unmeasured | c69257b; switch off by default |
 | 5 | horizon#6 | App Intents / Shortcuts / Spotlight | open: device check | c69257b |
-| 6 | horizon#4 | iPhone Duo readiness | todo | device check |
-| 6 | horizon#8 | Duo audit hits | todo | device check |
-| 6 | horizon#9 | Duo optimization | todo | device check |
-| 6 | popcorn#32 | Duo toolbar buttons | todo | device check |
+| 6 | horizon#4 | iPhone Duo readiness | open: device check | device check |
+| 6 | horizon#8 | Duo audit hits | open: device check | device check |
+| 6 | horizon#9 | Duo optimization | open: device check | device check |
+| 6 | popcorn#32 | Duo toolbar buttons | open: device check | device check |
 | 7 | ship | Popcorn and Horizon, iOS then Mac | todo | |
 
 Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hold the full acceptance criteria.
+
+## Phase 6 notes
+- Built; all four tickets stay open for a real iPhone Duo. Limitations are listed on #9 and in CLAUDE.md.
 
 ## Device checklist for her
 (filled in as phases land)
@@ -68,4 +71,4 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - [ ] Widget on Home Screen and CarPlay Simulator. (horizon#3)
 - [ ] Turn on "Read Quick Add on this device" and judge a few real notes. (horizon#5)
 - [ ] Siri, Shortcuts, Spotlight on the phone. (horizon#6)
-
+- iPhone Duo: fold/unfold with an editor open; trip page and toolbars in both apps; tabletop posture; map; VoiceOver.

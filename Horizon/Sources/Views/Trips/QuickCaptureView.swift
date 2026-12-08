@@ -61,16 +61,16 @@ struct QuickCaptureView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                 }
                 if phase == .input {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Parse") { Task { await runParse() } }
+                        Button("Parse", systemImage: "text.magnifyingglass") { Task { await runParse() } }.horizonToolbarLabel()
                             .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 } else if phase == .review {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Add \(totalToAdd)") { Task { await addAll() } }
+                        Button("Add \(totalToAdd)", systemImage: "checkmark") { Task { await addAll() } }.horizonToolbarLabel()
                             .disabled(totalToAdd == 0 || isSaving)
                     }
                 }

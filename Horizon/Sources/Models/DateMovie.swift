@@ -56,7 +56,7 @@ struct DateMovie: Decodable, Identifiable, Hashable {
         let to = cal.date(byAdding: .day, value: 60, to: start) ?? start
         var inTheaters: [DateMovie] = [], wanted: [DateMovie] = [], rest: [DateMovie] = []
         for movie in movies {
-            if let released = movie.releaseDate, released >= from, released <= to {
+            if let released = movie.releaseDate, released.isOnOrAfter(from), released.isOnOrBefore(to) {
                 inTheaters.append(movie)
             } else if movie.status == "want", !movie.watcherIDs.isEmpty {
                 wanted.append(movie)

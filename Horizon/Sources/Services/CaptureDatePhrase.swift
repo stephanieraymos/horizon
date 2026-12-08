@@ -161,7 +161,7 @@ enum CaptureDatePhrase {
             }
             let year = calendar.component(.year, from: today)
             for y in [year, year + 1] {
-                if let date = make(y, m, d), date >= today { return date }
+                if let date = make(y, m, d), date.isOnOrAfter(today) { return date }
             }
             return nil
         }

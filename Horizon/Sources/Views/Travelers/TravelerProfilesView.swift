@@ -33,7 +33,7 @@ struct TravelerProfilesView: View {
             #if !targetEnvironment(macCatalyst)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() } }
             .task {
                 await family.refreshIfStale()
                 await store.refreshIfStale()
@@ -117,9 +117,9 @@ struct TravelerProfileEditView: View {
             .navigationTitle(member.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel()
                 }
             }
             .onAppear(perform: prefill)

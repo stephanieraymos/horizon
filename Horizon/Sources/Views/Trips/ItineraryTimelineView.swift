@@ -191,9 +191,9 @@ struct ItineraryActivityEditView: View {
             .navigationTitle(activity == nil ? "New Activity" : "Edit Activity")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel()
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

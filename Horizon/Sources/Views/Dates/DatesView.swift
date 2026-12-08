@@ -419,7 +419,7 @@ struct DateNightEditView: View {
             .navigationTitle(existing == nil ? "New Date" : "Edit Date")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         Task { await save() }

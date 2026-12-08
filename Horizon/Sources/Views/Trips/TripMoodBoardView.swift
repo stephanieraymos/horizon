@@ -66,7 +66,7 @@ struct TripMoodBoardView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
                     PhotosPicker(selection: $pickerItems, matching: .images) {
                         if isPreparing || store.isUploading { ProgressView() }
@@ -246,13 +246,13 @@ private struct MoodUploadSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { onCancel(); dismiss() }
+                    Button("Cancel", systemImage: "xmark") { onCancel(); dismiss() }.horizonToolbarLabel()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
+                    Button("Add", systemImage: "checkmark") {
                         onAdd(tag.nilIfBlank, caption.nilIfBlank)
                         dismiss()
-                    }
+                    }.horizonToolbarLabel()
                 }
             }
         }
@@ -289,7 +289,7 @@ private struct MoodPhotoViewer: View {
             .navigationTitle(uploaderName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { onClose() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { onClose() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
                     Button(role: .destructive) { confirmDelete = true } label: {
                         Image(systemName: "trash")

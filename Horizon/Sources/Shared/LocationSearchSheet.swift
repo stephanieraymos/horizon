@@ -139,7 +139,7 @@ struct LocationSearchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if candidates.isEmpty {
-                        Button("Cancel") { dismiss() }
+                        Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                     } else {
                         Button("Back") { candidates = [] }
                     }

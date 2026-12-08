@@ -169,9 +169,9 @@ private struct AddLinkSheet: View {
             .navigationTitle("Add Link")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { Task { if await onAdd(url, title.nilIfBlank) { dismiss() } } }
+                    Button("Add", systemImage: "checkmark") { Task { if await onAdd(url, title.nilIfBlank) { dismiss() } } }.horizonToolbarLabel()
                         .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -194,7 +194,7 @@ private struct DocumentViewer: View {
             #if !targetEnvironment(macCatalyst)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() } }
         }
     }
 }

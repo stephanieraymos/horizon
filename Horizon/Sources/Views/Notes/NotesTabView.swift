@@ -10,7 +10,15 @@ struct NotesTabView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var editing: TravelNote?
+    /// Held by MainTabView so the open note survives a fold (horizon#9).
+    @Environment(ShellContinuity.self) private var continuity
+    private var editing: TravelNote? {
+        get { continuity.openNote }
+        nonmutating set { continuity.openNote = newValue }
+    }
+    private var editingBinding: Binding<TravelNote?> {
+        Binding(get: { continuity.openNote }, set: { continuity.openNote = $0 })
+    }
 
     /// iPad/Split-View/the Duo's inner display — the same check AppShellKit uses
     /// to decide sidebar vs. tab bar.
@@ -40,7 +48,7 @@ struct NotesTabView: View {
             } else {
                 NavigationStack {
                     listColumn
-                        .sheet(item: $editing) { TravelNoteEditorView(note: $0) }
+                        .sheet(item: editingBinding) { TravelNoteEditorView(note: $0) }
                 }
             }
         }
@@ -73,9 +81,9 @@ struct NotesTabView: View {
         }
         .navigationTitle("Notes")
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
             ToolbarItem(placement: .primaryAction) {
-                Button { newNote() } label: { Image(systemName: "plus") }
+                Button("New Note", systemImage: "plus") { newNote() }
             }
         }
         .refreshable { await store.load(joining: false) }
@@ -160,9 +168,9 @@ struct TravelNoteEditorView: View {
         #endif
         .toolbar {
             if !embedded {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
             }
-            ToolbarItem(placement: .confirmationAction) { Button("Save") { Task { await save() } } }
+            ToolbarItem(placement: .confirmationAction) { Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel() }
         }
     }
 
@@ -230,7 +238,7 @@ struct TripNotesEditorView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel()
                         .disabled(saving || phase != .ready)
                 }
             }

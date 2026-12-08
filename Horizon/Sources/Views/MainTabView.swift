@@ -73,6 +73,9 @@ struct MainTabView: View {
     /// Settings is a sidebar-only row; it sits beside, not inside, `selectedTab`
     /// so the tab bar never receives an id it does not know.
     @State private var showsSettings = false
+    /// What is open inside a tab, kept here so a shell swap (fold/unfold) does not
+    /// drop it along with the tab's own view tree (horizon#9).
+    @State private var continuity = ShellContinuity()
 
     /// Any window that is regular in BOTH directions gets the sidebar shell (iPad,
     /// Mac, and the iPhone Duo's inner display, which is a PHONE idiom at
@@ -111,6 +114,145 @@ struct MainTabView: View {
         .onChange(of: usesSidebar) { _, now in
             if !now { showsSettings = false }
         }
+        // Outside the `if` above on purpose: a sheet presented HERE is not part
+        // of either shell, so a fold swaps the shell underneath it and the
+        // editor (with its unsaved `@State` draft) stays on screen (horizon#9).
+        .sheet(item: $continuity.editor, onDismiss: { continuity.editorDidDismiss() }) {
+            ShellEditorView(editor: $0)
+        }
+        .environment(continuity)
+    }
+}
+
+/// In-memory selection that must outlive a shell swap. Folding or unfolding the
+/// iPhone Duo (or resizing a Split View window across regular width) replaces the
+/// whole shell, so `@State` inside a tab is rebuilt from scratch: the open plan,
+/// the Notes sheet and the selected note all used to close. Only the SELECTION is
+/// kept, never unsaved edits (trip-note drafts have their own home,
+/// `TripsStore.notesDrafts`). Deliberately not `@SceneStorage`: a cold launch
+/// should start on the list, not push a plan.
+@MainActor @Observable
+final class ShellContinuity {
+    /// The plan open in Plans: the pushed plan (compact) or the detail column's
+    /// selection (regular).
+    var openTrip: Trip?
+    /// Home's Notes sheet is up.
+    var showsNotes = false
+    /// The note open in Notes: the editor sheet (compact) or the detail column.
+    var openNote: TravelNote?
+    /// A plan or countdown editor opened from inside a tab. `MainTabView`
+    /// presents it above the shell, so folding mid-edit keeps the editor and
+    /// everything typed into it; an in-tab sheet was torn down with the shell.
+    var editor: ShellEditor?
+    /// Bumped when the root editor sheet has finished closing, so a pushed screen
+    /// can pop after its item was deleted from the editor (a pop issued while the
+    /// sheet is still animating away can be dropped).
+    private(set) var editorDismissals = 0
+    /// The plan or countdown pushed from a tab root (Home, Countdowns), so a fold
+    /// pushes it again on the new shell and an editor opened from it has its
+    /// screen back underneath when it closes.
+    var pushes: [HorizonTab: ShellPush] = [:]
+
+    /// Opens `kind` unless an editor is already up: a second request must not
+    /// replace (and so discard) the draft on screen. Returns whether it opened.
+    @discardableResult
+    func present(_ kind: ShellEditor.Kind) -> Bool {
+        guard editor == nil else { return false }
+        editor = ShellEditor(kind: kind)
+        return true
+    }
+
+    func editorDidDismiss() { editorDismissals += 1 }
+
+    /// `tab`'s pushed plan, for `.navigationDestination(item:)`. Clearing it
+    /// leaves a pushed countdown alone (and the reverse).
+    func pushedTrip(in tab: HorizonTab) -> Binding<Trip?> {
+        Binding(get: { if case .trip(let t)? = self.pushes[tab] { t } else { nil } },
+                set: { new in
+                    if let new { self.pushes[tab] = .trip(new) }
+                    else if case .trip? = self.pushes[tab] { self.pushes[tab] = nil }
+                })
+    }
+
+    func pushedCountdown(in tab: HorizonTab) -> Binding<CountdownRoute?> {
+        Binding(get: { if case .countdown(let r)? = self.pushes[tab] { r } else { nil } },
+                set: { new in
+                    if let new { self.pushes[tab] = .countdown(new) }
+                    else if case .countdown? = self.pushes[tab] { self.pushes[tab] = nil }
+                })
+    }
+}
+
+/// What a tab root has pushed (see `ShellContinuity.pushes`).
+enum ShellPush: Hashable {
+    case trip(Trip)
+    case countdown(CountdownRoute)
+}
+
+/// One editor request for `ShellContinuity.editor`. Its id is minted once per
+/// request, so re-rendering `MainTabView` (as a fold does) keeps the same sheet.
+struct ShellEditor: Identifiable {
+    enum Kind {
+        /// A new plan, built once the family id is known (the sheet shows a
+        /// loading line until then, as the in-tab sheets did).
+        case newTrip((UUID) -> Trip)
+        case editTrip(Trip)
+        case event(existing: FamilyEvent?, prefillTitle: String? = nil, prefillDate: Date? = nil)
+    }
+    let id = UUID()
+    let kind: Kind
+}
+
+/// The sheet content for a `ShellEditor`.
+struct ShellEditorView: View {
+    let editor: ShellEditor
+    @Environment(FamilyStore.self) private var family
+
+    var body: some View {
+        switch editor.kind {
+        case .newTrip(let make):
+            if let familyID = family.familyID {
+                TripEditView(trip: make(familyID))
+            } else {
+                Text("Loading your family…").padding()
+            }
+        case .editTrip(let trip):
+            TripEditView(trip: trip)
+        case .event(let existing, let title, let date):
+            EventEditView(existing: existing, prefillTitle: title, prefillDate: date)
+        }
+    }
+}
+
+extension View {
+    /// Hands an editor request to `MainTabView` instead of a sheet in this tab:
+    /// when `item` is set it is cleared and `make(item)` is presented above the
+    /// shell. Only for views that are never themselves inside a sheet; a root
+    /// sheet cannot present while another sheet is up.
+    func editorAboveShell<Item>(_ item: Binding<Item?>,
+                                _ make: @escaping (Item) -> ShellEditor.Kind) -> some View {
+        modifier(EditorAboveShell(item: item, make: make))
+    }
+
+    func editorAboveShell(_ isPresented: Binding<Bool>,
+                          _ make: @escaping () -> ShellEditor.Kind) -> some View {
+        editorAboveShell(Binding<Bool?>(
+            get: { isPresented.wrappedValue ? true : nil },
+            set: { isPresented.wrappedValue = $0 ?? false }), { _ in make() })
+    }
+}
+
+private struct EditorAboveShell<Item>: ViewModifier {
+    @Binding var item: Item?
+    let make: (Item) -> ShellEditor.Kind
+    @Environment(ShellContinuity.self) private var continuity
+
+    func body(content: Content) -> some View {
+        content.onChange(of: item != nil) { _, isSet in
+            guard isSet, let value = item else { return }
+            item = nil
+            continuity.present(make(value))
+        }
     }
 }
 
@@ -121,7 +263,7 @@ struct HorizonTabRoot: View {
     var body: some View {
         switch tab {
         case .home:       HomeView()
-        case .countdowns: CountdownsView()
+        case .countdowns: CountdownsView(pushKey: .countdowns)
         case .events:     EventsBoardView()
         case .dates:      DatesView()
         case .someday:    SomedayView()
@@ -214,7 +356,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .toolbar {
                 if !embedded {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 }
             }
             .onChange(of: notificationsEnabled) { _, enabled in

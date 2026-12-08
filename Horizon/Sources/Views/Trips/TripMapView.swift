@@ -16,7 +16,10 @@ struct TripMapView: View {
 
     @State private var pins: [TripMapPin] = []
     @State private var position: MapCameraPosition = .automatic
-    @State private var didGeocode = false
+    /// The addresses last geocoded. The entries arrive in stages (the destination
+    /// fallback first, then the trip's bookings once its detail loads), so the
+    /// work is keyed on them rather than done once.
+    @State private var geocodedAddresses: [String]?
 
     var body: some View {
         Group {
@@ -32,10 +35,11 @@ struct TripMapView: View {
                 .allowsHitTesting(false)
             }
         }
-        .task {
-            guard !didGeocode else { return }
-            didGeocode = true
+        .task(id: entries.map(\.address)) {
+            let addresses = entries.map(\.address)
+            guard geocodedAddresses != addresses else { return }
             await geocodeAll()
+            if !Task.isCancelled { geocodedAddresses = addresses }
         }
     }
 
@@ -51,6 +55,8 @@ struct TripMapView: View {
                                          systemImage: entry.systemImage))
             }
         }
+        // A newer set of entries replaced this run: leave the pins to it.
+        guard !Task.isCancelled else { return }
         pins = result
         if let first = result.first {
             position = .region(MKCoordinateRegion(center: first.coordinate,

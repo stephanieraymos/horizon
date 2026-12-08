@@ -139,7 +139,7 @@ struct FamilyEvent: Codable, Identifiable, Hashable {
         let today = cal.startOfDay(for: Date())
         var comps = cal.dateComponents([.month, .day], from: eventDate)
         comps.year = cal.component(.year, from: today)
-        if let candidate = cal.date(from: comps), candidate >= today {
+        if let candidate = cal.date(from: comps), candidate.isOnOrAfter(today) {
             return candidate
         }
         comps.year = (comps.year ?? cal.component(.year, from: today)) + 1

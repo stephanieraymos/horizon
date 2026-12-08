@@ -123,7 +123,7 @@ enum CountdownBuilder {
             return true
         }
         func isUpcoming(_ e: FamilyEvent) -> Bool {
-            e.isAnnual || cal.startOfDay(for: e.eventDate) >= start
+            e.isAnnual || cal.startOfDay(for: e.eventDate).isOnOrAfter(start)
         }
         func make(_ e: FamilyEvent, source: Countdown.Source, prefix: String) -> Countdown {
             let look = appearance(for: e.eventType)

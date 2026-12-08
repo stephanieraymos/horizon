@@ -172,7 +172,7 @@ struct Trip: Codable, Identifiable, Hashable {
         if isSomeday { return "Someday" }
         guard let days = daysUntilDeparture else { return "" }
         if let end = returnDate, days <= 0,
-           end >= Calendar.current.startOfDay(for: Date()) { return "Now" }
+           end.isOnOrAfter(Calendar.current.startOfDay(for: Date())) { return "Now" }
         if days < 0 { return departDate.map { Self.yearFormatter.string(from: $0) } ?? "" }
         if days == 0 { return "Today" }
         if days == 1 { return "Tomorrow" }
@@ -189,7 +189,7 @@ struct Trip: Codable, Identifiable, Hashable {
         if isSomeday { return "Someday" }
         guard let days = daysUntilDeparture else { return "" }
         if let end = returnDate, days <= 0,
-           end >= Calendar.current.startOfDay(for: Date()) { return "Now" }
+           end.isOnOrAfter(Calendar.current.startOfDay(for: Date())) { return "Now" }
         if days < 0 { return departDate.map { Self.yearFormatter.string(from: $0) } ?? "" }
         if days == 0 { return "Today" }
         if days == 1 { return "Tomorrow" }

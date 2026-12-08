@@ -102,9 +102,9 @@ struct TimeOfDaySheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(TimeOfDay.string(from: time)); dismiss() }
+                    Button("Save", systemImage: "checkmark") { onSave(TimeOfDay.string(from: time)); dismiss() }.horizonToolbarLabel()
                 }
             }
         }
@@ -142,9 +142,9 @@ struct CountdownNoteSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { onSave(text); dismiss() }
+                    Button("Save", systemImage: "checkmark") { onSave(text); dismiss() }.horizonToolbarLabel()
                 }
             }
             .onAppear { focused = true }

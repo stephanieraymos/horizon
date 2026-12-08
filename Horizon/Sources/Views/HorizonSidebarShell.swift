@@ -11,6 +11,7 @@ import SwiftUI
 struct HorizonSidebarShell: View {
     @Binding var selectedTab: String
     @Binding var showsSettings: Bool
+    @Environment(ShellContinuity.self) private var continuity
 
     private static let settingsID = "settings"
 
@@ -25,7 +26,13 @@ struct HorizonSidebarShell: View {
                     guard let id = $0 else { return }
                     if id == Self.settingsID {
                         showsSettings = true
-                    } else if HorizonTab(rawValue: id) != nil {
+                    } else if let tab = HorizonTab(rawValue: id) {
+                        // A tap on Plans opens it on the list, as before the open plan
+                        // moved into `ShellContinuity` (it used to be dropped by the
+                        // `.id` remount). Only a TAP lands here; a fold does not.
+                        if tab == .events { continuity.openTrip = nil }
+                        // Same for a trip or countdown pushed from Home or Countdowns.
+                        continuity.pushes[tab] = nil
                         selectedTab = id
                         showsSettings = false
                     }

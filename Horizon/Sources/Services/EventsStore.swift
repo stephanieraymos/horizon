@@ -19,7 +19,7 @@ final class EventsStore {
         return events
             .filter {
                 let date = $0.isAnnual ? $0.nextOccurrenceDate : $0.eventDate
-                return Calendar.current.startOfDay(for: date) >= today
+                return Calendar.current.startOfDay(for: date).isOnOrAfter(today)
             }
             .sorted {
                 let d0 = $0.isAnnual ? $0.nextOccurrenceDate : $0.eventDate

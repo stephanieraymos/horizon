@@ -144,7 +144,7 @@ struct TripEditView: View {
             // last drags the last day along — the picker's `in:` range doesn't move
             // a date that's already set, which let a plan save ending before it began.
             .onChange(of: multiDay) { _, on in
-                if on && returnDate <= departDate {
+                if on && returnDate.isOnOrBefore(departDate) {
                     returnDate = Calendar.current.date(byAdding: .day, value: 1, to: departDate) ?? departDate
                 }
             }
@@ -153,10 +153,10 @@ struct TripEditView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel()
                         .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

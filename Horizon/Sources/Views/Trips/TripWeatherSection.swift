@@ -112,7 +112,7 @@ struct TripWeatherSection: View {
         // actual trip dates instead of collapsing to a single (today) day.
         let isPast = returnDay < today
         if !isPast {
-            guard departDay <= windowEnd else { phase = .tooFar; return }
+            guard departDay.isOnOrBefore(windowEnd) else { phase = .tooFar; return }
         }
 
         let start = isPast ? departDay : max(today, departDay)

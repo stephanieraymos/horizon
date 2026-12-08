@@ -64,10 +64,10 @@ struct PasteReservationSheet: View {
             .navigationTitle("Paste Confirmation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
                     if didScan && detected.count > 1 {
-                        Button("Add \(detected.count)") { onImportMany(detected); dismiss() }
+                        Button("Add \(detected.count)", systemImage: "checkmark") { onImportMany(detected); dismiss() }.horizonToolbarLabel()
                     } else if didScan && detected.count == 1 {
                         Button("Review") { let r = detected[0]; dismiss(); onReview(r) }
                     } else {

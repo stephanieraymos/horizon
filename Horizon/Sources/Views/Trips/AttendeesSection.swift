@@ -8,9 +8,11 @@ import Supabase
 final class AttendeesStore {
     var attendees: [TripAttendee] = []
 
-    private func fetch(_ tripID: UUID) async -> [TripAttendee] {
-        (try? await supabase.from("fam_trip_attendees")
-            .select().eq("trip_id", value: tripID).order("created_at").execute().value) ?? []
+    /// nil on failure, never []: an empty answer seeds the guest list, so a failed
+    /// read taken as empty would re-add removed or existing guests (horizon#2).
+    private func fetch(_ tripID: UUID) async -> [TripAttendee]? {
+        try? await supabase.from("fam_trip_attendees")
+            .select().eq("trip_id", value: tripID).order("created_at").limit(500).execute().value
     }
 
     /// Load the guest list, seeding it from the plan's existing people (the
@@ -19,7 +21,8 @@ final class AttendeesStore {
     /// guests. Each seed is (memberID, name): a roster member seeds by id, an ad-hoc
     /// typed-in traveler seeds by name.
     func load(tripID: UUID, familyID: UUID, seeds: [(memberID: UUID?, name: String)] = []) async {
-        var rows = await fetch(tripID)
+        // A failed read keeps what is shown and seeds nothing.
+        guard var rows = await fetch(tripID) else { return }
         // Seed from the plan's travelers ONLY on the first load (empty list) — a
         // one-time trip→party carry-over. Re-seeding on every visit would
         // resurrect guests the user deliberately removed (travelers persist on
@@ -37,17 +40,20 @@ final class AttendeesStore {
                     continue
                 }
                 _ = await add(tripID: tripID, familyID: familyID,
-                              memberID: s.memberID, name: s.memberID == nil ? s.name : nil)
+                              memberID: s.memberID, name: s.memberID == nil ? s.name : nil,
+                              reportFailure: false)
                 if let mid = s.memberID { seededMembers.insert(mid) }
                 seededNames.insert(key)
             }
-            rows = await fetch(tripID)
+            guard let seeded = await fetch(tripID) else { return }
+            rows = seeded
         }
         attendees = rows
     }
 
     @discardableResult
-    func add(tripID: UUID, familyID: UUID, memberID: UUID?, name: String?) async -> Bool {
+    func add(tripID: UUID, familyID: UUID, memberID: UUID?, name: String?,
+             reportFailure: Bool = true) async -> Bool {
         struct Row: Encodable {
             let trip_id: String; let family_id: String; let member_id: String?
             let name: String?; let status: String
@@ -59,7 +65,11 @@ final class AttendeesStore {
                 .select().single().execute().value
             attendees.append(saved)
             return true
-        } catch { return false }
+        } catch {
+            // The background traveler seed stays quiet; a guest she added is reported.
+            if reportFailure { ActionErrors.shared.report("add the guest", error) }
+            return false
+        }
     }
 
     func setStatus(_ a: TripAttendee, _ status: RSVPStatus) async {
@@ -145,15 +155,22 @@ struct AttendeesSection: View {
             }
         }
         .task {
-            if family.members.isEmpty { await family.load() }
+            await family.refreshIfStale()
             // Resolve each traveler name to a shared `people` row, creating one for
             // ad-hoc names that aren't on the roster yet — so a trip→party's guests
             // all live in `people` (and appear in Glade), never as name-only rows.
+            // Only when the roster actually loaded: after a failed load every
+            // name looks unmatched, and creating them would duplicate people who
+            // already exist. Without a roster, seed nothing this time: seeding
+            // runs only while the guest list is empty, so the next visit (with a
+            // roster) still seeds, by id. Silent (`reportFailure: false`): nobody
+            // tapped anything here.
+            let canCreate = family.rosterLoaded
             var seeds: [(memberID: UUID?, name: String)] = []
-            for name in travelerNames {
+            for name in (canCreate ? travelerNames : []) {
                 if let existing = family.members.first(where: { $0.name == name }) {
                     seeds.append((existing.id, name))
-                } else if let created = await family.createMember(name: name) {
+                } else if let created = await family.createMember(name: name, reportFailure: false) {
                     seeds.append((created.id, name))
                 } else {
                     seeds.append((nil, name))
@@ -205,10 +222,10 @@ private struct AddAttendeeSheet: View {
             // FamilyStore → fam_family_members view → people) so they show up in
             // Glade — never store a name-only attendee. Fall back to name-only
             // only if the people insert fails, so the guest isn't lost.
-            let member = await family.createMember(name: n)
-            await store.add(tripID: tripID, familyID: familyID,
-                            memberID: member?.id, name: member == nil ? n : nil)
-            dismiss()
+            let member = await family.createMember(name: n, reportFailure: false)
+            // Stay open on failure (add reports it through ActionErrors).
+            if await store.add(tripID: tripID, familyID: familyID,
+                               memberID: member?.id, name: member == nil ? n : nil) { dismiss() }
         }
     }
 
@@ -229,7 +246,7 @@ private struct AddAttendeeSheet: View {
                 Section("From people") {
                     ForEach(candidates) { m in
                         Button {
-                            Task { await store.add(tripID: tripID, familyID: familyID, memberID: m.id, name: m.name); dismiss() }
+                            Task { if await store.add(tripID: tripID, familyID: familyID, memberID: m.id, name: m.name) { dismiss() } }
                         } label: {
                             HStack {
                                 Text(m.name).foregroundStyle(.primary)

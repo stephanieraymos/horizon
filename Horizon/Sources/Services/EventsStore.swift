@@ -39,23 +39,60 @@ final class EventsStore {
             .sorted { $0.eventDate > $1.eventDate }
     }
 
-    func load() async {
+    /// The last load's failure (nil after a success), for RootView's 42501 recovery.
+    @ObservationIgnored private(set) var lastLoadFailure: Error?
+    @ObservationIgnored private let flight = LoadFlight("load.events")
+    @ObservationIgnored private var freshness = LoadFreshness()
+
+    /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        guard !freshness.isFresh(maxAge: maxAge) else { return }
+        await load()
+    }
+
+    /// Single-flight (horizon#2); publishes only on success, never across an
+    /// account change.
+    func load(joining: Bool = true) async {
         #if DEBUG
         guard !DemoMode.isActive else { return }
         #endif
+        try? await flight.run(joining: joining) { [weak self] in
+            await self?.performLoad()
+        }
+    }
+
+    private func performLoad() async {
+        let epoch = LoadEpoch.current
         isLoading = true
-        error = nil
         defer { isLoading = false }
         do {
-            events = try await supabase
+            let rows: [FamilyEvent] = try await supabase
                 .from("fam_events")
                 .select()
                 .order("event_date", ascending: true)
+                .limit(TripsStore.rowLimit)
                 .execute()
                 .value
+            guard LoadFlight.isCurrent(epoch) else { return }
+            events = rows
+            error = nil
+            lastLoadFailure = nil
+            freshness.markLoaded()
         } catch {
+            guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
             self.error = error.localizedDescription
+            lastLoadFailure = error
         }
+    }
+
+    /// Sign-out or a different account: nothing of the old account survives.
+    func resetForAccountChange() {
+        flight.cancel()
+        freshness.reset()
+        events = []
+        isLoading = false
+        error = nil
+        lastLoadFailure = nil
     }
 
     @discardableResult
@@ -143,6 +180,7 @@ final class EventsStore {
                 .single()
                 .execute()
                 .value
+            flight.noteWrite()
             if let idx = events.firstIndex(where: { $0.id == saved.id }) {
                 events[idx] = saved
             } else {
@@ -246,6 +284,7 @@ final class EventsStore {
                 self.error = "Only a family admin can change this countdown."
                 return false
             }
+            flight.noteWrite()
             if let i = events.firstIndex(where: { $0.id == eventID }) { apply(&events[i]) }
             return true
         } catch {
@@ -261,9 +300,11 @@ final class EventsStore {
                 .delete()
                 .eq("id", value: event.id)
                 .execute()
+            flight.noteWrite()
             events.removeAll { $0.id == event.id }
         } catch {
             self.error = error.localizedDescription
+            ActionErrors.shared.report("delete the countdown", error)
         }
     }
 
@@ -284,8 +325,12 @@ final class EventsStore {
         do {
             try await supabase.from("fam_events")
                 .update(TripLinkPatch(trip_id: tripID)).eq("id", value: event.id).execute()
+            flight.noteWrite()
             if let i = events.firstIndex(where: { $0.id == event.id }) { events[i].tripID = tripID }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            ActionErrors.shared.report("link the countdown", error)
+        }
     }
 
     /// Ensures a dated trip has a linked countdown, creating it or keeping its
@@ -356,14 +401,19 @@ final class EventsStore {
                 .eq("event_type", value: FamilyEventType.vacation.rawValue)
                 .eq("is_annual", value: false)
                 .execute()
+            flight.noteWrite()
             events.removeAll { $0.tripID == tripID && $0.isPlanCopy }
             guard !keepingLinks else { return }
             try await supabase.from("fam_events")
                 .update(TripLinkPatch(trip_id: nil))
                 .eq("trip_id", value: tripID)
                 .execute()
+            flight.noteWrite()
             for i in events.indices where events[i].tripID == tripID { events[i].tripID = nil }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            ActionErrors.shared.report("update the plan's countdown", error)
+        }
     }
 }
 

@@ -133,9 +133,7 @@ struct EventEditView: View {
     }
 
     private func prefill() {
-        if family.members.isEmpty {
-            Task { await family.load() }
-        }
+        Task { await family.refreshIfStale() }
         guard let existing else {
             if let prefillTitle { title = prefillTitle }
             if let prefillDate { eventDate = prefillDate }

@@ -110,7 +110,10 @@ private struct AddLinkView: View {
                     } else {
                         Button("Add") {
                             isSaving = true
-                            Task { await store.addLink(title: title, url: url); dismiss() }
+                            Task {
+                                // Stay open on failure (reported via ActionErrors).
+                                if await store.addLink(title: title, url: url) { dismiss() } else { isSaving = false }
+                            }
                         }
                         .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

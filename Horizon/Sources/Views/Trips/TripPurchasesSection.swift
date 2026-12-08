@@ -152,6 +152,13 @@ struct PurchaseEditView: View {
         _storeText = State(initialValue: item.purchasedFrom ?? "")
     }
 
+    /// A new item is always hers to save (it gets her `logged_by`); an existing one
+    /// only for an admin or whoever added it (horizon#7). Otherwise read-only.
+    private var canEdit: Bool {
+        guard store.expenses.contains(where: { $0.id == draft.id }) else { return true }
+        return TripExpensePermission.canEdit(draft, member: family.currentMember)
+    }
+
     private var nameBinding: Binding<String> {
         Binding(get: { draft.description ?? "" }, set: { draft.description = $0.nilIfBlank })
     }
@@ -200,12 +207,15 @@ struct PurchaseEditView: View {
                         .lineLimit(2...8)
                 }
             }
-            .navigationTitle((draft.description ?? "").isEmpty ? "New Item" : "Edit Item")
+            .disabled(!canEdit)
+            .navigationTitle(!canEdit ? "Item" : (draft.description ?? "").isEmpty ? "New Item" : "Edit Item")
             .interactiveDismissDisabled(isSaving)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(canEdit ? "Cancel" : "Done") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
+                    if !canEdit {
+                        EmptyView()
+                    } else if isSaving {
                         ProgressView()
                     } else {
                         Button("Save") { isSaving = true; Task { await save() } }
@@ -231,7 +241,9 @@ struct PurchaseEditView: View {
             draft.paidBy = family.currentMember?.id
             if draft.spentOn == nil { draft.spentOn = Date() }
         }
-        await store.saveExpense(draft, splits: store.splits(for: draft))
-        dismiss()
+        // On a refusal or failure the store has shown the alert; keep the sheet
+        // (and her typing) so she can retry or cancel.
+        if await store.saveExpense(draft, splits: store.splits(for: draft)) { dismiss() }
+        else { isSaving = false }
     }
 }

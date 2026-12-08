@@ -9,10 +9,41 @@ final class TravelerProfilesStore {
     private(set) var profiles: [TravelerProfile] = []
     var error: String?
 
-    func load() async {
+    @ObservationIgnored private let flight = LoadFlight("load.travelerProfiles")
+    @ObservationIgnored private var freshness = LoadFreshness()
+
+    /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        guard !freshness.isFresh(maxAge: maxAge) else { return }
+        await load()
+    }
+
+    /// Single-flight (horizon#2); publishes only on success, never across an
+    /// account change.
+    func load(joining: Bool = true) async {
+        try? await flight.run(joining: joining) { [weak self] in
+            await self?.performLoad()
+        }
+    }
+
+    private func performLoad() async {
+        let epoch = LoadEpoch.current
         do {
-            profiles = try await supabase.from("fam_traveler_profiles").select().execute().value
-        } catch { self.error = error.localizedDescription }
+            let rows: [TravelerProfile] = try await supabase.from("fam_traveler_profiles")
+                .select().order("member_id").limit(TripsStore.rowLimit).execute().value
+            guard LoadFlight.isCurrent(epoch) else { return }
+            profiles = rows
+            freshness.markLoaded()
+        } catch {
+            guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Sign-out or a different account: nothing of the old account survives.
+    func resetForAccountChange() {
+        flight.cancel(); freshness.reset()
+        profiles = []; error = nil
     }
 
     func profile(for memberID: UUID) -> TravelerProfile? {
@@ -23,8 +54,12 @@ final class TravelerProfilesStore {
         do {
             let saved: TravelerProfile = try await supabase.from("fam_traveler_profiles")
                 .upsert(profile, onConflict: "member_id").select().single().execute().value
+            flight.noteWrite()
             if let i = profiles.firstIndex(where: { $0.memberID == saved.memberID }) { profiles[i] = saved }
             else { profiles.append(saved) }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            ActionErrors.shared.report("save the travel documents", error)
+        }
     }
 }

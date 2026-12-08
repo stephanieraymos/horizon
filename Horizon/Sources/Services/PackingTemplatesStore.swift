@@ -13,20 +13,57 @@ final class PackingTemplatesStore {
     private(set) var itemsByTemplate: [UUID: [PackingTemplateItem]] = [:]
     var error: String?
 
-    func load() async {
-        do {
-            templates = try await supabase.from("fam_packing_templates")
-                .select().order("name").execute().value
-        } catch { self.error = error.localizedDescription; return }
-        await loadItems()
+    @ObservationIgnored private let flight = LoadFlight("load.packingTemplates")
+    @ObservationIgnored private var freshness = LoadFreshness()
+
+    /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        guard !freshness.isFresh(maxAge: maxAge) else { return }
+        await load()
     }
 
-    private func loadItems() async {
+    /// Single-flight (horizon#2); publishes only on success, never across an
+    /// account change.
+    func load(joining: Bool = true) async {
+        try? await flight.run(joining: joining) { [weak self] in
+            await self?.performLoad()
+        }
+    }
+
+    private func performLoad() async {
+        let epoch = LoadEpoch.current
         do {
+            let rows: [PackingTemplate] = try await supabase.from("fam_packing_templates")
+                .select().order("name").limit(TripsStore.rowLimit).execute().value
+            guard LoadFlight.isCurrent(epoch) else { return }
+            templates = rows
+        } catch {
+            guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
+            self.error = error.localizedDescription
+            return
+        }
+        if await loadItems() { freshness.markLoaded() }
+    }
+
+    /// True when the items arrived (and were published).
+    @discardableResult
+    private func loadItems() async -> Bool {
+        let epoch = LoadEpoch.current
+        do {
+            // Items of every template; 5000 covers ~100 templates of 50 items.
             let rows: [PackingTemplateItem] = try await supabase
-                .from("fam_packing_template_items").select().order("sort").execute().value
+                .from("fam_packing_template_items").select()
+                .order("template_id").order("sort").limit(5000).execute().value
+            guard LoadFlight.isCurrent(epoch) else { return false }
             itemsByTemplate = Dictionary(grouping: rows, by: \.templateID)
-        } catch { /* non-fatal */ }
+            return true
+        } catch { return false /* non-fatal */ }
+    }
+
+    /// Sign-out or a different account: nothing of the old account survives.
+    func resetForAccountChange() {
+        flight.cancel(); freshness.reset()
+        templates = []; itemsByTemplate = [:]; error = nil
     }
 
     func items(for templateID: UUID) -> [PackingTemplateItem] {
@@ -43,10 +80,11 @@ final class PackingTemplatesStore {
             let row: PackingTemplate = try await supabase.from("fam_packing_templates")
                 .insert(PackingTemplate(familyID: familyID, name: trimmed, icon: icon, createdBy: createdBy))
                 .select().single().execute().value
+            flight.noteWrite()
             templates.append(row); templates.sort { $0.name < $1.name }
             itemsByTemplate[row.id] = []
             return row
-        } catch { self.error = error.localizedDescription; return nil }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("create the template", error); return nil }
     }
 
     func renameTemplate(_ template: PackingTemplate, name: String, icon: String) async {
@@ -56,19 +94,21 @@ final class PackingTemplatesStore {
         do {
             try await supabase.from("fam_packing_templates")
                 .update(P(name: trimmed, icon: icon, updated_at: Date())).eq("id", value: template.id).execute()
+            flight.noteWrite()
             if let i = templates.firstIndex(where: { $0.id == template.id }) {
                 templates[i].name = trimmed; templates[i].icon = icon
                 templates.sort { $0.name < $1.name }
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("rename the template", error) }
     }
 
     func deleteTemplate(_ template: PackingTemplate) async {
         do {
             try await supabase.from("fam_packing_templates").delete().eq("id", value: template.id).execute()
+            flight.noteWrite()
             templates.removeAll { $0.id == template.id }
             itemsByTemplate.removeValue(forKey: template.id)
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("delete the template", error) }
     }
 
     // MARK: - Item CRUD
@@ -81,15 +121,17 @@ final class PackingTemplatesStore {
             let row: PackingTemplateItem = try await supabase.from("fam_packing_template_items")
                 .insert(PackingTemplateItem(templateID: templateID, item: trimmed, category: category, sort: sort))
                 .select().single().execute().value
+            flight.noteWrite()
             itemsByTemplate[templateID, default: []].append(row)
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("add the item", error) }
     }
 
     func deleteItem(_ item: PackingTemplateItem) async {
         do {
             try await supabase.from("fam_packing_template_items").delete().eq("id", value: item.id).execute()
+            flight.noteWrite()
             itemsByTemplate[item.templateID]?.removeAll { $0.id == item.id }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("delete the item", error) }
     }
 
     /// Creates a template from an existing trip's packing items (deduped by name).
@@ -111,8 +153,9 @@ final class PackingTemplatesStore {
         guard !rows.isEmpty else { return template }
         do {
             try await supabase.from("fam_packing_template_items").insert(rows).execute()
+            flight.noteWrite()
             itemsByTemplate[template.id] = rows
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("save the template", error) }
         return template
     }
 }

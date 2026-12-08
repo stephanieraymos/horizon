@@ -1,5 +1,13 @@
 import SwiftUI
 
+private extension View {
+    /// `.draggable` only for an item she may move (horizon#7); someone else's item
+    /// does not lift at all, rather than lifting and then doing nothing on drop.
+    @ViewBuilder func draggable(_ payload: String, if enabled: Bool) -> some View {
+        if enabled { draggable(payload) } else { self }
+    }
+}
+
 /// A secondary bucket inside a primary group (e.g. "Costco" under a category).
 private struct ShopSubGroup: Identifiable {
     var id: String { title ?? "" }
@@ -239,17 +247,22 @@ struct TripMoneyView: View {
                         ForEach(group.subgroups) { sub in
                             if sub.title != nil { subHeader(sub, in: group, color: headerColor(group.title)) }
                             ForEach(sub.items) { item in
+                                let editable = canEdit(item)
                                 PurchaseRow(item: item,
-                                            onToggle: mode == .shopping ? { checkOff(item) } : nil,
+                                            onToggle: mode == .shopping && editable ? { checkOff(item) } : nil,
                                             strikeWhenPurchased: mode == .shopping)
                                     .contentShape(Rectangle())
+                                    // Someone else's item opens read-only (the editor checks).
                                     .onTapGesture { open(item) }
-                                    .draggable(item.id.uuidString)
+                                    .draggable(item.id.uuidString, if: editable)
                                     .dropDestination(for: String.self) { ids, _ in
                                         Task { await moveItems(ids, ontoItemLike: item) }
                                         return true
                                     }
                                     .contextMenu {
+                                        if !editable {
+                                            Button("View", systemImage: "eye") { open(item) }
+                                        } else {
                                         Button("Edit", systemImage: "pencil") { open(item) }
                                         Menu("Move to category") {
                                             ForEach(categoryOptions, id: \.self) { c in
@@ -274,9 +287,12 @@ struct TripMoneyView: View {
                                         Button("Delete", systemImage: "trash", role: .destructive) {
                                             Task { await store.deleteExpense(item) }
                                         }
+                                        }
                                     }
                                     .swipeActions(edge: .leading) {
-                                        if mode == .shopping {
+                                        if !editable {
+                                            EmptyView()
+                                        } else if mode == .shopping {
                                             Button { checkOff(item) } label: { Label("Bought", systemImage: "checkmark") }
                                                 .tint(Theme.Colors.brand)
                                         } else {
@@ -285,8 +301,10 @@ struct TripMoneyView: View {
                                         }
                                     }
                                     .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
-                                            Label("Delete", systemImage: "trash")
+                                        if editable {
+                                            Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
                                         }
                                     }
                             }
@@ -368,6 +386,12 @@ struct TripMoneyView: View {
         mode == .shopping ? "\(filtered.count) to buy" : "\(filtered.count) logged"
     }
 
+    /// Admin, or whoever added the item (horizon#7). Everything else is read-only:
+    /// no check-off, move, regroup or delete. Admins are unaffected.
+    private func canEdit(_ item: Expense) -> Bool {
+        TripExpensePermission.canEdit(item, member: family.currentMember)
+    }
+
     /// Opens the right editor for the tapped item based on the current mode.
     private func open(_ item: Expense) {
         sheet = mode == .shopping ? .shop(item) : .expense(item)
@@ -410,13 +434,13 @@ struct TripMoneyView: View {
     }
 
     private func markAllPurchased(_ group: ShopPrimaryGroup) {
-        let items = group.allItems.filter { !$0.isPurchased }
+        let items = group.allItems.filter { !$0.isPurchased && canEdit($0) }
         guard !items.isEmpty else { return }
         Task { for item in items { await store.togglePurchased(item, defaultPayer: family.currentMember?.id) } }
     }
 
     private func moveAllToShopping(_ group: ShopPrimaryGroup) {
-        let items = group.allItems.filter(\.isPurchased)
+        let items = group.allItems.filter { $0.isPurchased && canEdit($0) }
         guard !items.isEmpty else { return }
         Task { for item in items { await store.togglePurchased(item, defaultPayer: family.currentMember?.id) } }
     }
@@ -469,17 +493,22 @@ struct TripMoneyView: View {
                     ForEach(boughtGroups, id: \.title) { g in
                         boughtSubHeader(g.title)
                         ForEach(g.items) { item in
-                            PurchaseRow(item: item, onToggle: { moveToShopping(item) },
+                            let editable = canEdit(item)
+                            PurchaseRow(item: item, onToggle: editable ? { moveToShopping(item) } : nil,
                                         strikeWhenPurchased: true)
                                 .contentShape(Rectangle())
                                 .onTapGesture { sheet = .expense(item) }
                                 .swipeActions(edge: .leading) {
-                                    Button { moveToShopping(item) } label: { Label("To shopping", systemImage: "cart") }
-                                        .tint(Theme.Colors.brand)
+                                    if editable {
+                                        Button { moveToShopping(item) } label: { Label("To shopping", systemImage: "cart") }
+                                            .tint(Theme.Colors.brand)
+                                    }
                                 }
                                 .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
-                                        Label("Delete", systemImage: "trash")
+                                    if editable {
+                                        Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
                                     }
                                 }
                         }
@@ -540,9 +569,12 @@ struct TripMoneyView: View {
                     in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .contextMenu {
+            // Only the items she may change; hidden when the group has none.
             if mode == .shopping {
-                Button("Mark all purchased", systemImage: "checkmark.circle") { markAllPurchased(group) }
-            } else {
+                if group.allItems.contains(where: { !$0.isPurchased && canEdit($0) }) {
+                    Button("Mark all purchased", systemImage: "checkmark.circle") { markAllPurchased(group) }
+                }
+            } else if group.allItems.contains(where: { $0.isPurchased && canEdit($0) }) {
                 Button("Move all to shopping", systemImage: "cart") { moveAllToShopping(group) }
             }
             Button("Add to \(group.title)", systemImage: "plus") {
@@ -619,7 +651,7 @@ struct TripMoneyView: View {
     /// bucket(s), so the whole group is a drop target (not just the header).
     private func moveItems(_ ids: [String], ontoItemLike target: Expense) async {
         for id in ids where id != target.id.uuidString {
-            guard let item = sourceItems.first(where: { $0.id.uuidString == id }) else { continue }
+            guard let item = sourceItems.first(where: { $0.id.uuidString == id }), canEdit(item) else { continue }
             var updated = item
             if grouping == .category {
                 updated.category = target.category
@@ -637,7 +669,7 @@ struct TripMoneyView: View {
     /// Drop onto a primary header — set the primary dimension to match.
     private func moveItems(_ ids: [String], toPrimary group: ShopPrimaryGroup) async {
         for id in ids {
-            guard let item = sourceItems.first(where: { $0.id.uuidString == id }) else { continue }
+            guard let item = sourceItems.first(where: { $0.id.uuidString == id }), canEdit(item) else { continue }
             var updated = item
             setDimension(grouping, on: &updated, to: group.title)
             await store.saveExpense(updated, splits: store.splits(for: updated))
@@ -649,7 +681,7 @@ struct TripMoneyView: View {
     private func moveItems(_ ids: [String], into group: ShopPrimaryGroup, sub: ShopSubGroup) async {
         guard let subDim = activeSub, let sTitle = sub.title else { return }
         for id in ids {
-            guard let item = sourceItems.first(where: { $0.id.uuidString == id }) else { continue }
+            guard let item = sourceItems.first(where: { $0.id.uuidString == id }), canEdit(item) else { continue }
             var updated = item
             setDimension(grouping, on: &updated, to: group.title)
             setDimension(subDim, on: &updated, to: sTitle)

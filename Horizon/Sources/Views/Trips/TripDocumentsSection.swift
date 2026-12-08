@@ -63,8 +63,8 @@ struct TripDocumentsSection: View {
         .sheet(item: $viewing) { DocumentViewer(doc: $0) }
         .sheet(isPresented: $addingLink) {
             AddLinkSheet { url, title in
-                Task { await store.addLink(familyID: familyID, url: url, title: title,
-                                           createdBy: family.currentMember?.id) }
+                await store.addLink(familyID: familyID, url: url, title: title,
+                                    createdBy: family.currentMember?.id)
             }
         }
     }
@@ -93,11 +93,19 @@ struct TripDocumentsSection: View {
         uploading = true; defer { uploading = false }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return }
+        guard let raw = try? Data(contentsOf: url) else { return }
         let type = UTType(filenameExtension: url.pathExtension)
-        let contentType = type?.preferredMIMEType ?? "application/octet-stream"
+        var data = raw
+        var fileName = url.lastPathComponent
+        var contentType = type?.preferredMIMEType ?? "application/octet-stream"
+        // A photo from Files goes up downscaled, like the photo pickers' (horizon#2).
+        if type?.conforms(to: .image) ?? false, let image = ImageDownscale.prepared(raw) {
+            data = image.data
+            fileName = url.deletingPathExtension().lastPathComponent + "." + image.fileExtension
+            contentType = image.contentType
+        }
         let kind: DocumentKind = (type?.conforms(to: .pdf) ?? false) ? .pdf : .other
-        await store.addDocument(familyID: familyID, data: data, fileName: url.lastPathComponent,
+        await store.addDocument(familyID: familyID, data: data, fileName: fileName,
                                 contentType: contentType, kind: kind, createdBy: family.currentMember?.id)
     }
 }
@@ -132,7 +140,8 @@ private struct DocumentThumb: View {
 
 /// Add a link resource — URL required, pretty name optional.
 private struct AddLinkSheet: View {
-    let onAdd: (_ url: String, _ title: String?) -> Void
+    /// Returns false on failure (already reported), and the sheet stays open.
+    let onAdd: (_ url: String, _ title: String?) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
     @State private var title = ""
@@ -162,7 +171,7 @@ private struct AddLinkSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { onAdd(url, title.nilIfBlank); dismiss() }
+                    Button("Add") { Task { if await onAdd(url, title.nilIfBlank) { dismiss() } } }
                         .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

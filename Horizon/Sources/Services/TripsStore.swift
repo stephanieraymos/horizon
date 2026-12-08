@@ -13,57 +13,127 @@ final class TripsStore {
     var packingCategories: [PackingCategoryItem] = []
     var shoppingStores: [ShoppingStore] = []
     var isLoading = false
-    /// False until the first load finishes — lets views show a spinner instead of
-    /// an empty ("No trips yet") state before data has arrived.
+    /// False until a load SUCCEEDS — lets views show a spinner instead of an
+    /// empty ("No trips yet") state before data has arrived. Never stamped by a
+    /// failed load (horizon#2); `loadError` tells a view to stop spinning.
     var hasLoaded = false
     var errorMessage: String?
+    /// The last load's failure, cleared by the next success. Kept apart from
+    /// `errorMessage`, which the mutations also write.
+    var loadError: String?
+    /// The error behind `loadError`, for RootView's 42501 recovery.
+    @ObservationIgnored private(set) var lastLoadFailure: Error?
+
+    @ObservationIgnored private let flight = LoadFlight("load.trips")
+    @ObservationIgnored private var freshness = LoadFreshness()
 
     // MARK: Load
 
-    func load() async {
+    /// Loads only when the last SUCCESSFUL load is older than `maxAge` (the
+    /// launch and tab-appear paths; a sidebar tap remounts the tab).
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        guard !freshness.isFresh(maxAge: maxAge) else { return }
+        await load()
+    }
+
+    /// Single-flight: a caller that arrives while a load runs joins it
+    /// (`joining: false` — pull-to-refresh — always sends). Publishes only on
+    /// success and only if no account change happened during the await.
+    func load(joining: Bool = true) async {
         #if DEBUG
         guard !DemoMode.isActive else { return }
         #endif
+        try? await flight.run(joining: joining) { [weak self] in
+            await self?.performLoad()
+        }
+    }
+
+    private func performLoad() async {
+        let epoch = LoadEpoch.current
         isLoading = true
-        defer { isLoading = false; hasLoaded = true }
+        defer { isLoading = false }
         // Independent tables — fetch concurrently instead of one-after-another.
         async let tripsR = fetchTrips()
         async let destinationsR: [Destination]? = fetchList("fam_destinations", order: "name")
         async let placesR: [Place]? = fetchList("fam_places", order: "name")
         async let categoriesR: [PackingCategoryItem]? = fetchList("fam_packing_categories", order: "sort")
         async let storesR: [ShoppingStore]? = fetchList("fam_shopping_stores", order: "name")
+        let t = await tripsR
+        let d = await destinationsR, p = await placesR, c = await categoriesR, s = await storesR
+        // A sign-out / account change during the await: drop the old account's rows.
+        guard LoadFlight.isCurrent(epoch) else { return }
         // Assign only on success so a transient error (e.g. pull-to-refresh
-        // offline) doesn't wipe already-loaded data.
-        let (t, tErr) = await tripsR
-        if let tErr { errorMessage = tErr } else if let t { trips = t }
-        if let d = await destinationsR { destinations = d }
-        if let p = await placesR { places = p }
-        if let c = await categoriesR { packingCategories = c }
-        if let s = await storesR { shoppingStores = s }
+        // offline, or a 42501 on an anon token) doesn't wipe loaded data.
+        switch t {
+        case .failure(let error):
+            if ActionErrors.isCancellation(error) { return }
+            lastLoadFailure = error
+            loadError = error.localizedDescription
+            return
+        case .success(let rows):
+            trips = rows
+        }
+        if let d { destinations = d }
+        if let p { places = p }
+        if let c { packingCategories = c }
+        if let s { shoppingStores = s }
+        lastLoadFailure = nil
+        loadError = nil
+        hasLoaded = true
+        freshness.markLoaded()
+    }
+
+    /// Sign-out or a different account: nothing of the old account survives,
+    /// including unsaved trip-note drafts (horizon#2, horizon#12).
+    func resetForAccountChange() {
+        flight.cancel()
+        freshness.reset()
+        trips = []; destinations = []; places = []; packingCategories = []; shoppingStores = []
+        isLoading = false
+        hasLoaded = false
+        errorMessage = nil
+        loadError = nil
+        lastLoadFailure = nil
+        notesDrafts = TripNotesDrafts()
+    }
+
+    /// A user action failed: keep `errorMessage` (TripDetailView reads it) and
+    /// say so on screen instead of looking saved (horizon#2).
+    private func failed(_ action: String, _ error: Error) {
+        errorMessage = error.localizedDescription
+        ActionErrors.shared.report(action, error)
     }
 
     /// Trips ordered by depart date; surfaces its error (the primary table).
-    private func fetchTrips() async -> ([Trip]?, String?) {
+    private func fetchTrips() async -> Result<[Trip], Error> {
         do {
             let rows: [Trip] = try await supabase.from("fam_trips").select()
-                .order("depart_date", ascending: true, nullsFirst: false).execute().value
-            return (rows, nil)
-        } catch { return (nil, error.localizedDescription) }
+                .order("depart_date", ascending: true, nullsFirst: false)
+                .limit(Self.rowLimit).execute().value
+            return .success(rows)
+        } catch { return .failure(error) }
     }
+
+    /// Bound on every list query: PostgREST silently caps an unbounded select at
+    /// ~1000 rows, so name the bound instead of inheriting it.
+    static let rowLimit = 1000
 
     /// A supplementary table — errors are non-fatal (nil keeps existing data).
     private func fetchList<T: Decodable>(_ table: String, order: String) async -> [T]? {
-        do { return try await supabase.from(table).select().order(order).execute().value }
+        do { return try await supabase.from(table).select().order(order).limit(Self.rowLimit).execute().value }
         catch { return nil }
     }
 
-    func savePlace(_ place: Place) async {
+    @discardableResult
+    func savePlace(_ place: Place) async -> Bool {
         do {
             try await supabase.from("fam_places").upsert(place).execute()
+            flight.noteWrite()
             if let i = places.firstIndex(where: { $0.id == place.id }) { places[i] = place }
             else { places.append(place) }
             places.sort { $0.name < $1.name }
-        } catch { errorMessage = error.localizedDescription }
+            return true
+        } catch { failed("save the place", error); return false }
     }
 
     /// Trips that reference a place (by name match on destination, or a linked
@@ -90,17 +160,22 @@ final class TripsStore {
                 .insert(PackingCategoryItem(familyID: familyID, name: trimmed, icon: icon,
                                             sort: packingCategories.count))
                 .select().single().execute().value
+            flight.noteWrite()
             packingCategories.append(row)
             return row
-        } catch { return nil }
+        } catch {
+            failed("add the category", error)
+            return nil
+        }
     }
 
     /// Renames a category and/or changes its icon. A rename repoints every
     /// packing item that used the old name (RLS scopes the update to the family)
     /// so items stay grouped under the new name.
-    func updatePackingCategory(_ category: PackingCategoryItem, name: String, icon: String) async {
+    @discardableResult
+    func updatePackingCategory(_ category: PackingCategoryItem, name: String, icon: String) async -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         struct P: Encodable { let name: String; let icon: String }
         do {
             try await supabase.from("fam_packing_categories")
@@ -111,27 +186,31 @@ final class TripsStore {
                 try await supabase.from("fam_packing_template_items")
                     .update(["category": trimmed]).eq("category", value: category.name).execute()
             }
+            flight.noteWrite()
             if let i = packingCategories.firstIndex(where: { $0.id == category.id }) {
                 packingCategories[i].name = trimmed; packingCategories[i].icon = icon
             }
-        } catch { errorMessage = error.localizedDescription }
+            return true
+        } catch { failed("update the category", error); return false }
     }
 
     func deletePackingCategory(_ category: PackingCategoryItem) async {
         do {
             try await supabase.from("fam_packing_categories").delete().eq("id", value: category.id).execute()
+            flight.noteWrite()
             packingCategories.removeAll { $0.id == category.id }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("delete the category", error) }
     }
 
     func updatePackingCategoryIcon(_ category: PackingCategoryItem, icon: String) async {
         do {
             try await supabase.from("fam_packing_categories")
                 .update(["icon": icon]).eq("id", value: category.id).execute()
+            flight.noteWrite()
             if let i = packingCategories.firstIndex(where: { $0.id == category.id }) {
                 packingCategories[i].icon = icon
             }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("change the icon", error) }
     }
 
     // MARK: Shopping stores
@@ -153,12 +232,13 @@ final class TripsStore {
             let row: ShoppingStore = try await supabase.from("fam_shopping_stores")
                 .insert(ShoppingStore(familyID: familyID, name: trimmed))
                 .select().single().execute().value
+            flight.noteWrite()
             shoppingStores.append(row)
             shoppingStores.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             return row
         } catch {
             // A concurrent insert may have raced us to the unique index — refetch.
-            await load()
+            await load(joining: false)
             return store(named: trimmed)
         }
     }
@@ -172,13 +252,23 @@ final class TripsStore {
         do {
             try await supabase.from("fam_shopping_stores")
                 .update(P(name: trimmed)).eq("id", value: store.id).execute()
+            // Items tagged with the old name. RLS lets a non-admin update only the
+            // items she logged and skips everyone else's silently (2xx, no error), so
+            // look for any still tagged with the old name afterwards (horizon#7).
             try await supabase.from("fam_trip_expenses")
                 .update(["purchased_from": trimmed]).eq("purchased_from", value: store.name).execute()
+            flight.noteWrite()
             if let i = shoppingStores.firstIndex(where: { $0.id == store.id }) {
                 shoppingStores[i].name = trimmed
                 shoppingStores.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             }
-        } catch { errorMessage = error.localizedDescription }
+            struct IDRow: Decodable { let id: UUID }
+            let left: [IDRow] = try await supabase.from("fam_trip_expenses")
+                .select("id").eq("purchased_from", value: store.name).limit(1).execute().value
+            if !left.isEmpty {
+                ActionErrors.shared.report("Renamed the store, but items someone else added still say “\(store.name)”. Only a family admin can rename those.")
+            }
+        } catch { failed("rename the store", error) }
     }
 
     /// Deletes a store from the managed list. Items keep their `purchased_from`
@@ -186,8 +276,9 @@ final class TripsStore {
     func deleteShoppingStore(_ store: ShoppingStore) async {
         do {
             try await supabase.from("fam_shopping_stores").delete().eq("id", value: store.id).execute()
+            flight.noteWrite()
             shoppingStores.removeAll { $0.id == store.id }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("delete the store", error) }
     }
 
     /// Persists a picked location (name + address + maps URL) into the shared
@@ -219,6 +310,7 @@ final class TripsStore {
         do {
             let row: Place = try await supabase.from("fam_places")
                 .insert(place).select().single().execute().value
+            flight.noteWrite()
             places.append(row); places.sort { $0.name < $1.name }
             return row
         } catch { return nil }
@@ -235,6 +327,7 @@ final class TripsStore {
         do {
             let row: Place = try await supabase.from("fam_places")
                 .insert(Place(familyID: familyID, name: trimmed)).select().single().execute().value
+            flight.noteWrite()
             places.append(row); places.sort { $0.name < $1.name }
             return row
         } catch { return nil }
@@ -267,8 +360,9 @@ final class TripsStore {
         struct P: Encodable { let archived: Bool }
         do {
             try await supabase.from("fam_trips").update(P(archived: archived)).eq("id", value: trip.id).execute()
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == trip.id }) { trips[i].archived = archived }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("update the plan", error) }
     }
 
     var wishlistDestinations: [Destination] {
@@ -282,12 +376,16 @@ final class TripsStore {
 
     // MARK: Mutations
 
-    func save(_ trip: Trip) async {
+    @discardableResult
+    func save(_ trip: Trip) async -> Bool {
         do {
             try await supabase.from("fam_trips").upsert(trip).execute()
-            await load()
+            flight.noteWrite()
+            await load(joining: false)
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            failed("save the plan", error)
+            return false
         }
     }
 
@@ -315,6 +413,8 @@ final class TripsStore {
 
     private func applyServerNotes(_ copy: TripNotesServerCopy, to tripID: UUID) {
         guard let i = trips.firstIndex(where: { $0.id == tripID }) else { return }
+        // A newer read than any flight already running: don't let one republish older notes.
+        flight.noteWrite()
         trips[i].notesContent = copy.notes
         trips[i].notesUnreadable = copy.unreadable
         trips[i].updatedAtToken = copy.token
@@ -346,6 +446,7 @@ final class TripsStore {
                 var missedWrite = false
                 if !checkFirst, let current = token {
                     if let newToken = try await notesIO.write(tripID, blocks, current) {
+                        flight.noteWrite()
                         if let i = trips.firstIndex(where: { $0.id == tripID }) {
                             trips[i].notesContent = blocks
                             trips[i].notesUnreadable = false
@@ -397,6 +498,7 @@ final class TripsStore {
         do {
             try await StorageService.upload(path: path, data: imageData, contentType: "image/jpeg")
             try await supabase.from("fam_trips").update(P(cover_photo_url: path)).eq("id", value: tripID).execute()
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].coverPhotoURL = path }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
@@ -418,6 +520,7 @@ final class TripsStore {
             let rows: [Row] = try await supabase.from("fam_trips").update(P(cover_focus_x: x, cover_focus_y: y))
                 .eq("id", value: tripID).select("id").execute().value
             guard !rows.isEmpty else { errorMessage = "Only a family admin can change this plan."; return false }
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].coverFocusX = x; trips[i].coverFocusY = y }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
@@ -452,6 +555,7 @@ final class TripsStore {
                 errorMessage = "Only a family admin can change this plan."
                 return false
             }
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].startTime = value }
             return true
         } catch { errorMessage = error.localizedDescription; return false }
@@ -462,6 +566,7 @@ final class TripsStore {
         struct P: Encodable { let weather_cache: WeatherCache }
         do {
             try await supabase.from("fam_trips").update(P(weather_cache: cache)).eq("id", value: tripID).execute()
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].weatherCache = cache }
         } catch { /* non-fatal — caching is best-effort */ }
     }
@@ -480,8 +585,9 @@ final class TripsStore {
         }
         do {
             try await supabase.from("fam_trips").update(P(cover_photo_url: nil)).eq("id", value: tripID).execute()
+            flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].coverPhotoURL = nil }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("remove the cover photo", error) }
     }
 
     func setDestinationCover(id: UUID, familyID: UUID, imageData: Data) async {
@@ -490,16 +596,18 @@ final class TripsStore {
         do {
             try await StorageService.upload(path: path, data: imageData, contentType: "image/jpeg")
             try await supabase.from("fam_destinations").update(P(cover_photo_url: path)).eq("id", value: id).execute()
+            flight.noteWrite()
             if let i = destinations.firstIndex(where: { $0.id == id }) { destinations[i].coverPhotoURL = path }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("set the cover photo", error) }
     }
 
     func delete(_ trip: Trip) async {
         do {
             try await supabase.from("fam_trips").delete().eq("id", value: trip.id).execute()
+            flight.noteWrite()
             trips.removeAll { $0.id == trip.id }
         } catch {
-            errorMessage = error.localizedDescription
+            failed("delete the plan", error)
         }
     }
 
@@ -517,21 +625,26 @@ final class TripsStore {
                 .from("fam_destinations")
                 .insert(Destination(familyID: familyID, name: trimmed))
                 .select().single().execute().value
+            flight.noteWrite()
             destinations.append(row)
             destinations.sort { $0.name < $1.name }
             return row
         } catch {
-            errorMessage = error.localizedDescription
+            failed("add the destination", error)
             return nil
         }
     }
 
-    func saveDestination(_ destination: Destination) async {
+    @discardableResult
+    func saveDestination(_ destination: Destination) async -> Bool {
         do {
             try await supabase.from("fam_destinations").upsert(destination).execute()
-            await load()
+            flight.noteWrite()
+            await load(joining: false)
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            failed("save the destination", error)
+            return false
         }
     }
 
@@ -541,8 +654,9 @@ final class TripsStore {
         struct P: Encodable { let place_id: UUID? }
         do {
             try await supabase.from("fam_destinations").update(P(place_id: placeID)).eq("id", value: id).execute()
+            flight.noteWrite()
             if let i = destinations.firstIndex(where: { $0.id == id }) { destinations[i].placeID = placeID }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("set the location", error) }
     }
 
     func renameDestination(_ destination: Destination, name: String) async {
@@ -551,8 +665,9 @@ final class TripsStore {
         struct P: Encodable { let name: String }
         do {
             try await supabase.from("fam_destinations").update(P(name: trimmed)).eq("id", value: destination.id).execute()
+            flight.noteWrite()
             if let i = destinations.firstIndex(where: { $0.id == destination.id }) { destinations[i].name = trimmed }
-        } catch { errorMessage = error.localizedDescription }
+        } catch { failed("rename the destination", error) }
     }
 
     func trips(forDestination id: UUID) -> [Trip] {
@@ -564,12 +679,16 @@ final class TripsStore {
         trips.reduce(0) { $0 + ($1.destinationID == id ? 1 : 0) }
     }
 
-    func deleteDestination(_ destination: Destination) async {
+    @discardableResult
+    func deleteDestination(_ destination: Destination) async -> Bool {
         do {
             try await supabase.from("fam_destinations").delete().eq("id", value: destination.id).execute()
+            flight.noteWrite()
             destinations.removeAll { $0.id == destination.id }
+            return true
         } catch {
-            errorMessage = error.localizedDescription
+            failed("delete the destination", error)
+            return false
         }
     }
 }

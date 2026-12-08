@@ -653,8 +653,8 @@ struct PackingItemEditView: View {
                                   item: item.trimmingCharacters(in: .whitespaces),
                                   checked: existing?.checked ?? false,
                                   category: categoryText.nilIfBlank)
-        await store.savePacking(updated)
-        dismiss()
+        // Stay open on failure: the store reported it through ActionErrors.
+        if await store.savePacking(updated) { dismiss() }
     }
 }
 
@@ -752,12 +752,14 @@ private struct CategoryEditView: View {
 
     private func save() async {
         guard let fid = family.familyID else { return }
+        // Stay open on failure: the store reported it through ActionErrors.
         if let category {
-            await trips.updatePackingCategory(category, name: name, icon: icon)
-            // Reload so the current trip's items reflect a renamed category.
-            await store.load()
+            guard await trips.updatePackingCategory(category, name: name, icon: icon) else { return }
+            // Reload so the current trip's items reflect a renamed category; a
+            // post-write reload must not join a load that started before the write.
+            await store.load(joining: false)
         } else {
-            await trips.createPackingCategory(familyID: fid, name: name, icon: icon)
+            guard await trips.createPackingCategory(familyID: fid, name: name, icon: icon) != nil else { return }
         }
         dismiss()
     }

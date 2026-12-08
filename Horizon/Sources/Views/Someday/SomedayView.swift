@@ -16,7 +16,7 @@ struct SomedayView: View {
             // Before the first load finishes, "Nothing on the list yet" is a lie —
             // tab order is user-customizable, so Someday can be the first tab shown
             // and TripsStore may not have loaded at all yet.
-            if !trips.hasLoaded && trips.somedayTrips.isEmpty && trips.wishlistDestinations.isEmpty {
+            if !trips.hasLoaded && trips.loadError == nil && trips.somedayTrips.isEmpty && trips.wishlistDestinations.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if trips.somedayTrips.isEmpty && trips.wishlistDestinations.isEmpty {
                     ContentUnavailableView {
@@ -58,8 +58,8 @@ struct SomedayView: View {
             }
             // This tab never loaded its own data — it relied on Home/Events being
             // visited first. Opening Someday first showed an empty bucket list.
-            .task { if !trips.hasLoaded { await trips.load() } }
-            .refreshable { await trips.load() }
+            .task { await trips.refreshIfStale() }
+            .refreshable { await trips.load(joining: false) }
             .sheet(isPresented: $showAddWishlist) {
                 if let familyID = family.familyID {
                     WishlistDestinationEditView(destination: Destination(familyID: familyID, name: "", isWishlist: true))
@@ -130,7 +130,7 @@ private struct WishlistDestinationEditView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         draft.isWishlist = true
-                        Task { await trips.saveDestination(draft); dismiss() }
+                        Task { if await trips.saveDestination(draft) { dismiss() } }
                     }
                     .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }

@@ -18,6 +18,10 @@ struct HorizonApp: App {
         // Give the shared image disk cache real capacity so photos are fetched
         // once and never re-egress on re-render/scroll (the egress-runaway fix).
         HorizonImageLoader.configureSharedCache()
+        #if DEBUG
+        // `-horizonPerfDump YES`: request and load counts 10 s after launch (horizon#2).
+        PerfProbe.scheduleLaunchDump()
+        #endif
     }
 
     var body: some Scene {

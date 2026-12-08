@@ -19,16 +19,25 @@ final class DashboardStore {
         await load()
     }
 
+    /// Sign-out or a different account (horizon#2).
+    func resetForAccountChange() {
+        upcomingReservations = []
+        loadedAt = nil
+    }
+
     func load() async {
         let iso = ISO8601DateFormatter().string(from: Date())
+        let epoch = LoadEpoch.current
         do {
-            upcomingReservations = try await supabase.from("fam_reservations")
+            let rows: [Reservation] = try await supabase.from("fam_reservations")
                 .select()
                 .gte("start_at", value: iso)
                 .order("start_at", ascending: true)
                 .limit(6)
                 .execute()
                 .value
+            guard LoadFlight.isCurrent(epoch) else { return }
+            upcomingReservations = rows
             loadedAt = Date()
         } catch {
             // Non-fatal — the dashboard just omits the reservations row.

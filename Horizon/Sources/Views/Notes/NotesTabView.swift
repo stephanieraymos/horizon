@@ -78,7 +78,7 @@ struct NotesTabView: View {
                 Button { newNote() } label: { Image(systemName: "plus") }
             }
         }
-        .refreshable { await store.load() }
+        .refreshable { await store.load(joining: false) }
     }
 
     private func newNote() {

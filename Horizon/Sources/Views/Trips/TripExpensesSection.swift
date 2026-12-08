@@ -160,6 +160,13 @@ struct ExpenseEditView: View {
     /// checked-off item logged without a price) stay editable regardless of amount;
     /// only a brand-new entry needs an amount.
     private var isExisting: Bool { store.expenses.contains { $0.id == draft.id } }
+    /// A new expense is hers to save; an existing one only for an admin or whoever
+    /// logged it (horizon#7). Otherwise the editor is read-only.
+    private var canEdit: Bool {
+        !isExisting || TripExpensePermission.canEdit(draft, member: family.currentMember)
+    }
+    /// Splits are admin-write on the server, so only an admin sees the Split editor.
+    private var canEditSplits: Bool { family.currentMember?.isAdmin ?? false }
 
     var body: some View {
         NavigationStack {
@@ -190,6 +197,7 @@ struct ExpenseEditView: View {
                     }
                 }
 
+                if canEditSplits {
                 Section {
                     ForEach(eligibleMembers) { member in
                         HStack {
@@ -227,17 +235,21 @@ struct ExpenseEditView: View {
                             .foregroundStyle(abs(remaining) < 0.01 ? Color.secondary : Color.orange)
                     }
                 }
+                }
             }
+            .disabled(!canEdit)
             .navigationTitle("Expense")
             .onAppear {
                 // Default the payer to the current member (usually the payer).
-                if draft.paidBy == nil { draft.paidBy = family.currentMember?.id }
+                if canEdit, draft.paidBy == nil { draft.paidBy = family.currentMember?.id }
             }
             .interactiveDismissDisabled(isSaving)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(canEdit ? "Cancel" : "Done") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
+                    if !canEdit {
+                        EmptyView()
+                    } else if isSaving {
                         ProgressView()
                     } else {
                         Button("Save") { isSaving = true; Task { await save() } }
@@ -278,12 +290,17 @@ struct ExpenseEditView: View {
             await trips.createShoppingStore(familyID: fid, name: name)
         }
         if draft.loggedBy == nil { draft.loggedBy = family.currentMember?.id }
-        let newSplits: [ExpenseSplit] = involved.compactMap { id in
-            let amt = Double(shares[id] ?? "") ?? 0
-            guard amt > 0 else { return nil }
-            return ExpenseSplit(expenseID: draft.id, memberID: id, amount: amt)
-        }
-        await store.saveExpense(draft, splits: newSplits)
-        dismiss()
+        // A non-admin never sees the Split editor: pass the existing splits back
+        // unchanged so the store leaves fam_expense_splits alone.
+        let newSplits: [ExpenseSplit] = canEditSplits
+            ? involved.compactMap { id in
+                let amt = Double(shares[id] ?? "") ?? 0
+                guard amt > 0 else { return nil }
+                return ExpenseSplit(expenseID: draft.id, memberID: id, amount: amt)
+            }
+            : store.splits(for: draft)
+        // On a refusal or failure the store has shown the alert; keep the sheet.
+        if await store.saveExpense(draft, splits: newSplits) { dismiss() }
+        else { isSaving = false }
     }
 }

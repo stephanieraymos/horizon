@@ -30,10 +30,10 @@ struct PeopleView: View {
         }
         .sheet(isPresented: $showAdd) { AddPersonSheet() }
         .task {
-            if family.members.isEmpty { await family.load() }
+            await family.refreshIfStale()
             await family.loadRelationships()
         }
-        .refreshable { await family.load(); await family.loadRelationships() }
+        .refreshable { await family.load(joining: false); await family.loadRelationships() }
     }
 
     @ViewBuilder
@@ -131,9 +131,9 @@ struct AddPersonSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         Task {
-                            if let m = await family.createMember(name: name) {
-                                await family.setBucket(m.id, to: bucket)
-                            }
+                            // Stay open on failure (createMember reports it).
+                            guard let m = await family.createMember(name: name) else { return }
+                            await family.setBucket(m.id, to: bucket)
                             dismiss()
                         }
                     }
@@ -173,7 +173,7 @@ struct AddRelationshipSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         guard let otherID else { return }
-                        Task { await family.addRelationship(from: person.id, to: otherID, label: label); dismiss() }
+                        Task { if await family.addRelationship(from: person.id, to: otherID, label: label) { dismiss() } }
                     }
                     .disabled(otherID == nil || label.trimmingCharacters(in: .whitespaces).isEmpty)
                 }

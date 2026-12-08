@@ -162,7 +162,7 @@ private struct DestinationDetailView: View {
         }
         .confirmationDialog("Delete this destination?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                Task { await trips.deleteDestination(current); dismiss() }
+                Task { if await trips.deleteDestination(current) { dismiss() } }
             }
         } message: {
             Text("Trips keep their name but lose the grouping.")

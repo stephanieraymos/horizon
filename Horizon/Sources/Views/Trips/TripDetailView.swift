@@ -143,9 +143,13 @@ struct TripDetailView: View {
             }
         }
         .task { await detail.load() }
+        // Who may write expenses/splits (horizon#7) — the store needs it for saves.
+        .onChange(of: family.currentMember, initial: true) { _, member in
+            detail.currentMember = member
+        }
         .task {
-            if family.members.isEmpty { await family.load() }
-            if travelerProfiles.profiles.isEmpty { await travelerProfiles.load() }
+            await family.refreshIfStale()
+            await travelerProfiles.refreshIfStale()
         }
         .sheet(isPresented: $showEdit) { TripEditView(trip: current) }
         .sheet(isPresented: $showCapture) {

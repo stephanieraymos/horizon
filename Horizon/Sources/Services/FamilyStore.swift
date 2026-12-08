@@ -13,15 +13,39 @@ final class FamilyStore {
 
     var familyID: UUID? { currentMember?.familyID }
 
-    func load() async {
+    /// The last load's failure (nil after a success), for RootView's 42501 recovery.
+    @ObservationIgnored private(set) var lastLoadFailure: Error?
+    @ObservationIgnored private let flight = LoadFlight("load.family")
+    @ObservationIgnored private var freshness = LoadFreshness()
+
+    /// The roster has loaded successfully for this account at least once. Code
+    /// that decides "this name is not on the roster" must check it first: an
+    /// empty or failed roster says nothing about who is on it.
+    var rosterLoaded: Bool { freshness.hasLoaded }
+
+    /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        guard !freshness.isFresh(maxAge: maxAge) else { return }
+        await load()
+    }
+
+    /// Single-flight (horizon#2). A failure keeps what is on screen: it used to
+    /// blank `currentMember` and `members`, so one offline launch emptied every
+    /// traveler picker and made `familyID` nil until the next successful load.
+    func load(joining: Bool = true) async {
         #if DEBUG
         guard !DemoMode.isActive else { return }
         #endif
-        guard let userID = try? await supabase.auth.session.user.id else {
-            currentMember = nil; members = []; return
+        try? await flight.run(joining: joining) { [weak self] in
+            await self?.performLoad()
         }
+    }
+
+    private func performLoad() async {
+        let epoch = LoadEpoch.current
+        guard let userID = supabase.auth.currentUser?.id else { return }
         do {
-            currentMember = try await supabase
+            let me: FamilyMember = try await supabase
                 .from("fam_family_members")
                 .select()
                 .eq("user_id", value: userID)
@@ -29,22 +53,33 @@ final class FamilyStore {
                 .single()
                 .execute()
                 .value
-        } catch {
-            currentMember = nil
-        }
-
-        guard let familyID else { members = []; return }
-        do {
-            members = try await supabase
+            let roster: [FamilyMember] = try await supabase
                 .from("fam_family_members")
                 .select()
-                .eq("family_id", value: familyID)
+                .eq("family_id", value: me.familyID)
                 .order("name")
+                .limit(TripsStore.rowLimit)
                 .execute()
                 .value
+            guard LoadFlight.isCurrent(epoch) else { return }
+            currentMember = me
+            members = roster
+            lastLoadFailure = nil
+            freshness.markLoaded()
         } catch {
-            members = []
+            guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
+            lastLoadFailure = error
         }
+    }
+
+    /// Sign-out or a different account: nothing of the old family survives.
+    func resetForAccountChange() {
+        flight.cancel()
+        freshness.reset()
+        currentMember = nil
+        members = []
+        relationships = []
+        lastLoadFailure = nil
     }
 
     func memberName(id: UUID) -> String? {
@@ -88,8 +123,13 @@ final class FamilyStore {
 
     func loadRelationships() async {
         guard let familyID else { relationships = []; return }
-        relationships = (try? await supabase.from("people_relationships")
-            .select().eq("family_id", value: familyID).execute().value) ?? []
+        let epoch = LoadEpoch.current
+        // Background load: a failure keeps what is shown (it used to blank it).
+        guard let rows: [PersonRelationship] = try? await supabase.from("people_relationships")
+            .select().eq("family_id", value: familyID)
+            .order("id").limit(TripsStore.rowLimit).execute().value,
+              LoadFlight.isCurrent(epoch) else { return }
+        relationships = rows
     }
 
     /// Change a person's bucket (household_type). Editable, and new bucket names
@@ -104,10 +144,11 @@ final class FamilyStore {
         do {
             try await supabase.from("fam_family_members")
                 .update(Patch(household_type: trimmed)).eq("id", value: personID).execute()
+            flight.noteWrite()
             if let i = members.firstIndex(where: { $0.id == personID }) {
                 members[i].householdType = trimmed
             }
-        } catch { /* non-fatal */ }
+        } catch { ActionErrors.shared.report("change the group", error) }
     }
 
     /// Relationships involving a person, in both directions, as a readable phrase
@@ -138,20 +179,25 @@ final class FamilyStore {
                 .select().single().execute().value
             relationships.append(saved)
             return true
-        } catch { return false }
+        } catch {
+            ActionErrors.shared.report("add the relationship", error)
+            return false
+        }
     }
 
     func deleteRelationship(_ id: UUID) async {
         do {
             try await supabase.from("people_relationships").delete().eq("id", value: id).execute()
             relationships.removeAll { $0.id == id }
-        } catch { /* non-fatal */ }
+        } catch { ActionErrors.shared.report("remove the relationship", error) }
     }
 
     /// Creates a lightweight person (role=none) so they're reusable on future
     /// trips. Returns the created member, or an existing one with the same name.
     @discardableResult
-    func createMember(name: String) async -> FamilyMember? {
+    /// `reportFailure: false` only for a caller with its own fallback (a trip guest
+    /// is kept name-only), so the alert never claims a failure that was recovered.
+    func createMember(name: String, reportFailure: Bool = true) async -> FamilyMember? {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, let familyID else { return nil }
         if let existing = members.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
@@ -170,10 +216,12 @@ final class FamilyStore {
                 .insert(NewMember(family_id: familyID.uuidString, name: trimmed,
                                   role: "none", household_type: "friend"))
                 .select().single().execute().value
+            flight.noteWrite()
             members.append(row)
             members.sort { $0.name < $1.name }
             return row
         } catch {
+            if reportFailure { ActionErrors.shared.report("add the person", error) }
             return nil
         }
     }

@@ -491,8 +491,15 @@ private struct ImageBlockView: View {
                     let access = u.startAccessingSecurityScopedResource()
                     defer { if access { u.stopAccessingSecurityScopedResource() } }
                     if let data = try? Data(contentsOf: u) {
-                        await store(data, name: u.lastPathComponent,
-                                     type: UTType(filenameExtension: u.pathExtension)?.preferredMIMEType)
+                        let utType = UTType(filenameExtension: u.pathExtension)
+                        // A photo from Files goes up downscaled (horizon#2).
+                        if utType?.conforms(to: .image) ?? false, let image = ImageDownscale.prepared(data) {
+                            await store(image.data,
+                                        name: u.deletingPathExtension().lastPathComponent + "." + image.fileExtension,
+                                        type: image.contentType)
+                        } else {
+                            await store(data, name: u.lastPathComponent, type: utType?.preferredMIMEType)
+                        }
                     }
                 }
             }

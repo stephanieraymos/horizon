@@ -52,7 +52,7 @@ struct PackingTemplatesView: View {
                     }
                 }
             }
-            .task { if store.templates.isEmpty { await store.load() } }
+            .task { await store.refreshIfStale() }
             .alert("New Template", isPresented: $creating) {
                 TextField("Name (e.g. Beach)", text: $newName)
                 Button("Create") {
@@ -200,8 +200,8 @@ struct ApplyTemplateSheet: View {
                 }
             }
             .task {
-                if templates.templates.isEmpty { await templates.load() }
-                if family.members.isEmpty { await family.load() }
+                await templates.refreshIfStale()
+                await family.refreshIfStale()
                 // Pre-select everyone on the trip.
                 selectedMembers = Set(eligibleMembers.map(\.id))
             }

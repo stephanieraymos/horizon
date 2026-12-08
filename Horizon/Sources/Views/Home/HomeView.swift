@@ -134,15 +134,15 @@ struct HomeView: View {
             CountdownDetailView(event: route.event, isFromPeople: route.isFromPeople)
         }
         .task {
-            if trips.trips.isEmpty { await trips.load() }
+            await trips.refreshIfStale()
             if dates.dates.isEmpty { await dates.load() }
-            if events.events.isEmpty { await events.load() }
-            if family.members.isEmpty { await family.load() }
+            await events.refreshIfStale()
+            await family.refreshIfStale()
             await dashboard.loadIfStale()
             await syncNotificationsIfNeeded()
         }
         .refreshable {
-            await trips.load(); await dates.load(); await events.load(); await dashboard.load()
+            await trips.load(joining: false); await dates.load(); await events.load(joining: false); await dashboard.load()
         }
     }
 

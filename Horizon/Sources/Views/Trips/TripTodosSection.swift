@@ -186,7 +186,7 @@ private struct TodoAddView: View {
                                                 dueDate: hasDue ? due : nil,
                                                 sort: existing?.sort ?? store.todos.count,
                                                 createdBy: existing?.createdBy ?? family.currentMember?.userID)
-                            Task { await store.saveTodo(todo); dismiss() }
+                            Task { if await store.saveTodo(todo) { dismiss() } }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

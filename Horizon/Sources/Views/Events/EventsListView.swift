@@ -190,8 +190,8 @@ startTime: trip.startTime,
                 }
             }
             .task {
-                if trips.trips.isEmpty { await trips.load() }
-                if family.members.isEmpty { await family.load() }
+                await trips.refreshIfStale()
+                await family.refreshIfStale()
             }
     }
 
@@ -261,7 +261,7 @@ startTime: trip.startTime,
                     }
                 }
                 .listStyle(.insetGrouped)
-                .refreshable { await trips.load() }
+                .refreshable { await trips.load(joining: false) }
             }
         }
     }

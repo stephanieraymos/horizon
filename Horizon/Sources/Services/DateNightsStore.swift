@@ -41,21 +41,35 @@ final class DateNightsStore {
         let task = Task { await performLoad() }
         loadTask = task
         await task.value
-        loadTask = nil
+        // Clear only our own task: after an account change a newer load may own it.
+        if loadTask == task { loadTask = nil }
     }
 
     private func performLoad() async {
+        let epoch = LoadEpoch.current
         do {
-            dates = try await supabase
+            let rows: [DateNight] = try await supabase
                 .from("fam_dates")
                 .select()
                 .order("scheduled_at", ascending: false)
                 .limit(500)
                 .execute()
                 .value
+            // An account change during the await: never show the old account's dates.
+            guard LoadFlight.isCurrent(epoch) else { return }
+            dates = rows
         } catch {
+            guard LoadFlight.isCurrent(epoch) else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// Sign-out or a different account (horizon#2). A load still on the wire
+    /// finds the epoch moved and does not publish.
+    func resetForAccountChange() {
+        loadTask = nil
+        dates = []
+        error = nil
     }
 
     @discardableResult

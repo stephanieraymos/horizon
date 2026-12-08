@@ -158,7 +158,8 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   `@ObservationIgnored`), because a tab re-tap or the sidebar shell's `.id(selection)`
   remount tears the editor down without asking. A draft carries the base and token it was
   typed against, so a restored draft still meets the `updated_at` guard and the conflict
-  alert. Cleared on Save and Discard; not cleared on sign-out (no store reset exists yet).
+  alert. Cleared on Save and Discard, and by `TripsStore.resetForAccountChange` on sign-out or an
+  account switch (RootView, horizon#2).
 - **Block ids are made unique on decode** (`TripNotesSync.uniqueIDs`, from RichBlocks
   3fcb9d7), DETERMINISTICALLY: the save guard compares whole blocks, ids included, so a
   random re-id would make every save a false conflict. Non-UUID ids are still re-id'd
@@ -287,3 +288,31 @@ differently, since focus is a fraction of the spare area, not a point.
   is single-flight (a second caller joins the running task) and publishes only on success.
 - Toolchain: the installed **iOS 27.2 simulator is a beta seed where `Date >=` / `<=` crash**
   (the back-deployed symbol is missing). It is not an app bug; run unit tests on 27.1 or 27.0.
+
+## Phase 4 reliability traps (horizon#2/#7/#10, 2026-12-08)
+
+- **Non-admin expense writes end in `.select("id")` and treat zero rows as refused**
+  (`requireRows` → `ExpenseWriteRefused`): RLS lets a member write only rows they logged,
+  and a refusal is 2xx with no rows. **Splits are admin-only**; a non-admin save leaves them
+  alone (`TripExpensePermission.shouldRewriteSplits`). A nil `currentMember` (not loaded yet)
+  is "unknown", not read-only: the row stays editable and the server refusal reports.
+- **`ActionErrors.shared.report` is the one user-error path.** Store methods an editor calls
+  return `Bool`; the editor dismisses only on `true`, so a failure leaves her edits on screen.
+  The alert lives in its OWN overlay window (`ActionErrorWindow`, windowLevel `.alert`), never
+  on the top sheet: an editor that calls `dismiss()` after a failed save took a sheet-presented
+  alert down with it. A second error while one is up is queued (identical text coalesced); after
+  the last OK the window is hidden and released and key status returns to the app window.
+  Measured on the iOS 27.0 simulator 2026-12-08. Don't move it back onto the VC stack.
+- **A reload after a write uses `load(joining: false)`, never a join.** A joiner gets a flight
+  that started before the write and publishes pre-write rows. The newest flight owns
+  publishing, `isLoading` and `loadTask`.
+- **Every write that changes local state without a reload calls `noteWrite()`.** In the
+  `LoadFlight` stores it only stops a LATER load from JOINING a flight that began before the
+  write; it does not stop that older flight from publishing (reload with `joining: false` for
+  that). In `TripDetailStore` (`writeCount`) it does gate publishing: a flight whose fetch saw a
+  write land refetches, up to `maxFetchesPerFlight` (3) times, and if still contended publishes
+  nothing but schedules a follow-up load (bounded, `maxFollowUps`), so the trip never stays
+  stale or empty because a write raced its load.
+- **Face ID sign-in:** the keychain item is `.biometryCurrentSet` (a new enrolment
+  invalidates it), it is KEPT on sign-out so Face ID can sign back in, and the feature is off
+  on Mac.

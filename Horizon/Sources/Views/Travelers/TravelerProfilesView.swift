@@ -35,8 +35,8 @@ struct TravelerProfilesView: View {
             #endif
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task {
-                if family.members.isEmpty { await family.load() }
-                if store.profiles.isEmpty { await store.load() }
+                await family.refreshIfStale()
+                await store.refreshIfStale()
             }
             .sheet(item: $editingMember) { member in
                 TravelerProfileEditView(member: member)

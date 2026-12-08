@@ -38,7 +38,17 @@ struct RootView: View {
     @Environment(TripsStore.self) private var trips
     @Environment(TravelNotesStore.self) private var travelNotes
     @Environment(EventsStore.self) private var events
+    @Environment(DateNightsStore.self) private var dates
+    @Environment(DateMoviesStore.self) private var dateMovies
+    @Environment(PackingTemplatesStore.self) private var packingTemplates
+    @Environment(TravelerProfilesStore.self) private var travelerProfiles
+    @Environment(DashboardStore.self) private var dashboard
     @Environment(DeepLinkRouter.self) private var deepLink
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Whose rows the stores were loaded for. A different value at the next
+    /// `.task(id:)` is a sign-out or an account switch (horizon#2).
+    @State private var loadedFor: UUID?
 
     /// Debug-only: `-HorizonDemo` shows the app on sample data without signing in.
     private var showsApp: Bool {
@@ -56,19 +66,26 @@ struct RootView: View {
                 SignInView()
             }
         }
-        .task(id: authStore.isSignedIn) {
+        .task(id: authStore.userID) {
             #if DEBUG
             if DemoMode.isActive {
                 DemoMode.seed(family: family, trips: trips, events: events)
                 return
             }
             #endif
+            if loadedFor != authStore.userID {
+                if loadedFor != nil { resetForAccountChange() }
+                loadedFor = authStore.userID
+            }
             guard authStore.isSignedIn else { return }
-            await family.load()
-            await trips.load()
-            await travelNotes.load()
-            await events.load()
+            await launchLoads()
         }
+        #if DEBUG
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { PerfProbe.scheduleForegroundDump() }
+        }
+        #endif
+        .biometricOfferAlert(authStore)
         .onOpenURL { deepLink.handle($0) }
         // Present a deep-linked trip from any tab once it's loaded.
         .sheet(item: Binding(
@@ -84,5 +101,55 @@ struct RootView: View {
         )) { event in
             EventEditView(existing: event)
         }
+    }
+
+    /// The launch loads, concurrently: Home's `.task` and the tab `.task`s run
+    /// at the same moment and JOIN these flights (`LoadFlight`) instead of
+    /// sending their own copies (horizon#2).
+    private func launchLoads() async {
+        // A refresh that failed would send every request as anon (RLS: empty
+        // rows). A dead session signs out visibly; offline still tries the loads,
+        // which keep what is on screen when they fail.
+        guard await authStore.validateSession() != .dead else { return }
+        await loadAll(joining: true)
+        // 42501: the requests ran without a live token. Refresh once and retry,
+        // never on the old flight; nothing was blanked or stamped loaded.
+        let denied = [trips.lastLoadFailure, events.lastLoadFailure, family.lastLoadFailure]
+            .contains { $0.map(AuthStore.isPermissionDenied) ?? false }
+        if denied, await authStore.recoverFromPermissionDenied() {
+            await loadAll(joining: false)
+        }
+    }
+
+    private func loadAll(joining: Bool) async {
+        if joining {
+            async let f: Void = family.refreshIfStale()
+            async let t: Void = trips.refreshIfStale()
+            async let n: Void = travelNotes.refreshIfStale()
+            async let e: Void = events.refreshIfStale()
+            _ = await (f, t, n, e)
+        } else {
+            async let f: Void = family.load(joining: false)
+            async let t: Void = trips.load(joining: false)
+            async let n: Void = travelNotes.load(joining: false)
+            async let e: Void = events.load(joining: false)
+            _ = await (f, t, n, e)
+        }
+    }
+
+    /// Sign-out or a different account: no store keeps the old account's rows,
+    /// and no load started before this may publish after it (`LoadEpoch`).
+    private func resetForAccountChange() {
+        LoadEpoch.bump()
+        family.resetForAccountChange()
+        trips.resetForAccountChange()      // includes the unsaved notes drafts
+        travelNotes.resetForAccountChange()
+        events.resetForAccountChange()
+        dates.resetForAccountChange()
+        dateMovies.resetForAccountChange()
+        packingTemplates.resetForAccountChange()
+        travelerProfiles.resetForAccountChange()
+        dashboard.resetForAccountChange()
+        ActionErrors.shared.clear()
     }
 }

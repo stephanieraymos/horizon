@@ -129,9 +129,9 @@ struct CountdownsView: View {
         }
         .eventActions(event: $planFrom, allowLinkEdit: false, onOpenTrip: { openedTrip = $0 })
         .task {
-            if trips.trips.isEmpty { await trips.load() }
-            if events.events.isEmpty { await events.load() }
-            if family.members.isEmpty { await family.load() }
+            await trips.refreshIfStale()
+            await events.refreshIfStale()
+            await family.refreshIfStale()
         }
     }
 
@@ -188,7 +188,7 @@ struct CountdownsView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .refreshable { await trips.load(); await events.load() }
+        .refreshable { await trips.load(joining: false); await events.load(joining: false) }
         .navigationDestination(item: $pushedTrip) { TripDetailView(trip: $0) }
         .navigationDestination(item: $pushedCountdown) { route in
             CountdownDetailView(event: route.event, isFromPeople: route.isFromPeople)

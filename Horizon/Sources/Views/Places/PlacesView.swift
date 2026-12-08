@@ -111,7 +111,7 @@ struct PlaceDetailView: View {
             if isNew {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await trips.savePlace(draft); dismiss() } }
+                    Button("Save") { Task { if await trips.savePlace(draft) { dismiss() } } }
                         .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

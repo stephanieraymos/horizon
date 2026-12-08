@@ -308,19 +308,31 @@ struct QuickCaptureView: View {
         isSaving = true
         defer { isSaving = false }
 
+        // Each row is written with its DRAFT's id, so a retry after a partial
+        // failure upserts the same row instead of adding a second copy, and every
+        // draft that reached the server leaves the review list. If anything
+        // failed (already reported through ActionErrors) the sheet stays open with
+        // only the items that still need saving.
+        var saved = Set<UUID>()
+        var anyFailed = false
+
         for d in packingDrafts where d.include {
             let item = d.item.trimmingCharacters(in: .whitespaces)
             guard !item.isEmpty else { continue }
-            await store.savePacking(PackingItem(tripID: store.tripID, memberID: d.memberID, item: item))
+            if await store.savePacking(PackingItem(id: d.id, tripID: store.tripID, memberID: d.memberID, item: item)) {
+                saved.insert(d.id)
+            } else { anyFailed = true }
         }
 
         var sort = store.todos.count
         for d in todoDrafts where d.include {
             let title = d.title.trimmingCharacters(in: .whitespaces)
             guard !title.isEmpty else { continue }
-            await store.saveTodo(TripTodo(tripID: store.tripID, familyID: familyID, title: title,
-                                          dueDate: d.dueDate, sort: sort,
-                                          createdBy: family.currentMember?.userID))
+            if await store.saveTodo(TripTodo(id: d.id, tripID: store.tripID, familyID: familyID, title: title,
+                                             dueDate: d.dueDate, sort: sort,
+                                             createdBy: family.currentMember?.userID)) {
+                saved.insert(d.id)
+            } else { anyFailed = true }
             sort += 1
         }
 
@@ -331,13 +343,26 @@ struct QuickCaptureView: View {
             if let s = storeName, trips.store(named: s) == nil {
                 await trips.createShoppingStore(familyID: familyID, name: s)
             }
-            let expense = Expense(tripID: store.tripID,
+            let expense = Expense(id: d.id,
+                                  tripID: store.tripID,
                                   category: ExpenseCategory.merch.rawValue,
-                                  description: item, status: .notPurchased,
+                                  description: item,
+                                  // Non-admins may write only rows they logged (horizon#7 RLS).
+                                  loggedBy: family.currentMember?.id,
+                                  status: .notPurchased,
                                   purchasedFrom: storeName)
-            await store.saveExpense(expense, splits: [])
+            let ok = await store.saveExpense(expense, splits: [])
+            // false can also mean "the item saved, its splits did not": the row is
+            // on the server then, so it must not be offered (and written) again.
+            if ok || store.expenses.contains(where: { $0.id == expense.id }) { saved.insert(d.id) }
+            if !ok { anyFailed = true }
         }
 
+        packingDrafts.removeAll { saved.contains($0.id) }
+        todoDrafts.removeAll { saved.contains($0.id) }
+        shoppingDrafts.removeAll { saved.contains($0.id) }
+        let nothingLeft = packingDrafts.isEmpty && todoDrafts.isEmpty && shoppingDrafts.isEmpty
+        guard !anyFailed || nothingLeft else { return }
         dismiss()
     }
 }

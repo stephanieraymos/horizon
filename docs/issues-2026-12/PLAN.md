@@ -34,9 +34,9 @@ Statuses: todo / in progress / done (closed) / open: device check
 | 1 | popcorn#35 | Suggest the rest of a series on add | open: device check | de37110; needs Mac click-through |
 | 1 | popcorn#36 | Offer to request the rest of a series | open: device check | de37110; needs Mac click-through |
 | 1 | popcorn#37 | Group series in the library | open: device check | de37110; needs Mac click-through |
-| 2 | popcorn#38 | Movie dates in both apps | todo | |
-| 2 | horizon#14 | Pick a movie on a date | todo | |
-| 2 | popcorn#39 | Prep flag and catch-up prompt | todo | |
+| 2 | popcorn#38 | Movie dates in both apps | open: device check | 39178a3; needs live round trip + Mac |
+| 2 | horizon#14 | Pick a movie on a date | open: device check | 12b1822; needs live save + saved cards + Mac |
+| 2 | popcorn#39 | Prep flag and catch-up prompt | open: device check | 39178a3; needs live catch-up prompt + Mac |
 | 3 | horizon#11 | Unknown blocks, no blind overwrite | todo | probably done in 13a114f; verify |
 | 3 | horizon#12 | Smaller editor gaps | todo | |
 | 3 | horizon#13 | Lost text after Return | todo | |
@@ -57,3 +57,6 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 ## Device checklist for her
 (filled in as phases land)
 - popcorn#34-#37 on Mac (demo or real): series picker, ask-for-the-rest offer, Library Group by Series (list and sliders), series page.
+- [ ] Movie dates: in Popcorn plan a date on Dune: Part Three, accept the catch-up prompt, check the Prep badge and Watch Together; open Horizon and see poster + title; edit notes there and confirm the movie stays. (popcorn#38, #39, horizon#14)
+- [ ] Movie dates: pick a movie for a date made in Horizon, then open Popcorn; the prompt should appear once. Try "Remove date" once by hand.
+- [ ] Mac: click through the date sheet, banner, picker and cards.

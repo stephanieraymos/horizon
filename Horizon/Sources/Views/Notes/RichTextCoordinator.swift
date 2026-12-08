@@ -83,16 +83,28 @@ final class RichTextCoordinator: NSObject {
     /// place back ("clubdle" typed, "clubled" saved). Skip echoes; apply the rest.
     /// Echoes arrive in push order, so match the OLDEST equal value: with A, AB, A
     /// pushed, the first A must not be taken for the latest and make AB "external".
+    /// A value equal to the latest push is applied even when it also matches an
+    /// older one (Return at the end: A, A\n, A): `setRuns` is a no-op for an
+    /// unchanged model, and skipping it ignored a same-text change of styling.
     func syncFromModel(_ model: [RichRun]) {
         if let i = pendingPushes.firstIndex(of: model) {
             let isLatest = i == pendingPushes.count - 1
             pendingPushes.removeFirst(i)
-            if !isLatest { return }
+            if !isLatest && model != pendingPushes.last { return }
         } else {
             // External change: it becomes the baseline.
             pendingPushes = [model]
         }
         setRuns(model)
+    }
+
+    /// The row's text view is gone (dismantleUIView / dismantleNSView). Its
+    /// binding is index-based, so a late delegate callback or a formatting-bar
+    /// tap would otherwise write this deleted block's text into the block that
+    /// now sits at its index.
+    func detach() {
+        textView = nil
+        pendingPushes = []
     }
 
     private func setSelectedRange(_ range: NSRange, on tv: PlatformTextView) {
@@ -111,14 +123,20 @@ final class RichTextCoordinator: NSObject {
         let newRuns = RichTextConverter.runs(from: storage, baseColor: config.baseColor)
         let old = runs.wrappedValue.plainText
         runs.wrappedValue = newRuns
-        let pushed = runs.wrappedValue
-        recordPush(pushed)
+        // Record what was WRITTEN, never a read-back. Keystrokes UIKit flushes
+        // into this view during a SwiftUI update (a new block taking focus from
+        // updateUIView resigns this one) read the binding as a stale snapshot;
+        // recording that made the stale value "the latest push", and syncFromModel
+        // then applied it over the typed text (horizon#13 follow-up).
+        recordPush(newRuns)
+        let before = runs.wrappedValue
         onPlainChange(old, storage.string)
         // smart() may have rewritten the block (Return split, shortcut). Reconcile
         // the text view now: a keystroke before the next update pass would be
-        // diffed against the stale storage.
+        // diffed against the stale storage. Compared with a read taken just before
+        // smart(), so a stale snapshot (equal on both sides) is never applied.
         let model = runs.wrappedValue
-        if model != pushed {
+        if model != before {
             recordPush(model)
             setRuns(model)
         }
@@ -130,8 +148,9 @@ final class RichTextCoordinator: NSObject {
     /// press (which would insert a phantom empty block).
     private func pushRuns() {
         guard let storage = textView?.storageOpt else { return }
-        runs.wrappedValue = RichTextConverter.runs(from: storage, baseColor: config.baseColor)
-        recordPush(runs.wrappedValue)
+        let newRuns = RichTextConverter.runs(from: storage, baseColor: config.baseColor)
+        runs.wrappedValue = newRuns
+        recordPush(newRuns)
     }
 
     private func baseTypingAttributes() -> [NSAttributedString.Key: Any] {
@@ -254,9 +273,13 @@ extension RichTextCoordinator: UITextViewDelegate {
     /// UIKit copies the attributes of the character before the caret into the
     /// typing attributes; drop a run's extras so new words don't join its link
     /// or strike. Skipped mid-composition (marked text), which a reset upsets.
+    /// A caret INSIDE such a run keeps them, so a word typed mid-link stays
+    /// part of the link instead of splitting it (horizon#12).
     func textViewDidChangeSelection(_ textView: UITextView) {
         guard textView.markedTextRange == nil,
-              textView.typingAttributes[.horizonRunExtra] != nil else { return }
+              textView.typingAttributes[.horizonRunExtra] != nil,
+              !RunExtraAttribute.isInsideRun(textView.textStorage, selection: textView.selectedRange)
+        else { return }
         textView.typingAttributes = RunExtraAttribute.stripped(textView.typingAttributes)
     }
     func textViewDidChange(_ textView: UITextView) {
@@ -327,11 +350,16 @@ extension RichTextCoordinator: NSTextViewDelegate {
         pushModel()
         isEditingText = false
     }
-    /// A run's extras never become typing attributes (see the UIKit side).
+    /// A run's extras never become typing attributes, except with the caret
+    /// inside that run (see the UIKit side).
     func textView(_ textView: NSTextView,
                   shouldChangeTypingAttributes oldTypingAttributes: [String: Any],
                   toAttributes newTypingAttributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-        RunExtraAttribute.stripped(newTypingAttributes)
+        if let storage = textView.textStorage,
+           RunExtraAttribute.isInsideRun(storage, selection: textView.selectedRange()) {
+            return newTypingAttributes
+        }
+        return RunExtraAttribute.stripped(newTypingAttributes)
     }
     func textViewDidChangeSelection(_ notification: Notification) {
         guard let tv = textView as? NSTextView else { return }

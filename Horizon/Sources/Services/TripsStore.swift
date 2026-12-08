@@ -294,6 +294,11 @@ final class TripsStore {
     /// Server access for the guarded notes save; swapped for a fake in tests.
     var notesIO: TripNotesIO = .live
 
+    /// Unsaved trip-note edits that must survive the editor being torn down
+    /// (horizon#12). Written on every keystroke, read only when the editor
+    /// opens, so it is not observed: no view re-renders as she types.
+    @ObservationIgnored var notesDrafts = TripNotesDrafts()
+
     /// Reads the notes and `updated_at` fresh from the server (the editor calls
     /// this on open, so it never edits a stale cached copy) and stores them on
     /// the trip. Throws when the row can't be read.
@@ -325,6 +330,8 @@ final class TripsStore {
     /// first write, and a column Horizon can't read is never written over.
     func saveTripNotes(tripID: UUID, blocks: [ContentBlock],
                        base: [ContentBlock]?, token: String?) async -> TripNotesSaveResult {
+        // No block is ever written with text that differs from its runs (horizon#13).
+        let blocks = blocks.map(BlockSmartEdit.reconciled)
         #if DEBUG
         if DemoMode.isActive {
             if let i = trips.firstIndex(where: { $0.id == tripID }) { trips[i].notesContent = blocks }

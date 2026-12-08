@@ -141,6 +141,19 @@ enum RunExtraAttribute {
         attrs[.horizonRunExtra] = nil
         return attrs
     }
+
+    /// True when the caret sits strictly inside one run's extras: the
+    /// characters on both sides carry the same value. Typing there belongs to
+    /// that run (a word added mid-link stays in the link); at either edge it
+    /// does not.
+    static func isInsideRun(_ attr: NSAttributedString, selection: NSRange) -> Bool {
+        let caret = selection.location
+        guard selection.length == 0, caret > 0, caret < attr.length,
+              let before = attr.attribute(.horizonRunExtra, at: caret - 1, effectiveRange: nil) as? String,
+              let after = attr.attribute(.horizonRunExtra, at: caret, effectiveRange: nil) as? String
+        else { return false }
+        return before == after
+    }
 }
 
 /// Converts between our `[RichRun]` model and `NSAttributedString` for the

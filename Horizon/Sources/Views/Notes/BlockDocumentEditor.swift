@@ -60,12 +60,19 @@ struct BlockDocumentEditor: View {
         }
     }
 
-    /// Blocks worth persisting — drops empty text-style blocks.
+    /// What every save writes: each block's text and runs made to agree
+    /// (`BlockSmartEdit.reconciled`), then the empty text-style blocks at the
+    /// END dropped. Blank lines between paragraphs are content and stay, as in
+    /// Carousel, which also trims only trailing ones (horizon#12).
     static func cleaned(_ list: [ContentBlock]) -> [ContentBlock] {
-        list.filter { b in
-            guard [.text, .heading, .todo, .bullet, .numbered, .code].contains(b.type) else { return true }
-            return !(b.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        var out = list.map(BlockSmartEdit.reconciled)
+        while let last = out.last, isEmptyText(last) { out.removeLast() }
+        return out
+    }
+
+    private static func isEmptyText(_ b: ContentBlock) -> Bool {
+        BlockSmartEdit.holdsRichText(b.type)
+            && (b.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var numberedOrdinals: [UUID: Int] {

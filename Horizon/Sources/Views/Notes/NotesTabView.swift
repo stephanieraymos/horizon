@@ -237,10 +237,16 @@ struct TripNotesEditorView: View {
             .confirmationDialog("Save your changes to these notes?", isPresented: $confirmLeave,
                                 titleVisibility: .visible) {
                 Button("Save") { Task { await save() } }.disabled(saving)
-                Button("Discard Changes", role: .destructive) { dismiss() }.disabled(saving)
+                Button("Discard Changes", role: .destructive) {
+                    trips.notesDrafts.clear(trip.id)
+                    dismiss()
+                }.disabled(saving)
                 Button("Keep Editing", role: .cancel) {}
             }
             .task { await loadFresh() }
+            // Every edit is also held outside this view (horizon#12): a tab re-tap
+            // or the sidebar shell's remount tears the editor down without asking.
+            .onChange(of: blocks) { keepDraft() }
             // `presenting:` hands the payload to the buttons: the isPresented
             // setter clears `conflict` BEFORE a button's action runs.
             .alert("Notes changed elsewhere", isPresented: Binding(
@@ -270,9 +276,17 @@ struct TripNotesEditorView: View {
         case .ready:
             BlockDocumentEditor(blocks: $blocks)
         case .unreadable:
-            ContentUnavailableView("Notes Can't Be Shown",
-                                   systemImage: "square.dashed",
-                                   description: Text(TripNotesSync.unreadableMessage))
+            ContentUnavailableView {
+                Label("Notes Can't Be Shown", systemImage: "square.dashed")
+            } description: {
+                Text(TripNotesSync.unreadableMessage)
+            } actions: {
+                // Nothing is being edited here, so a reload can't replace her typing.
+                Button("Try Again") {
+                    loadGate.reopen()
+                    Task { await loadFresh() }
+                }
+            }
         case .loadFailed(let message):
             ContentUnavailableView {
                 Label("Couldn't Load Notes", systemImage: "wifi.exclamationmark")
@@ -286,6 +300,17 @@ struct TripNotesEditorView: View {
 
     private func loadFresh() async {
         guard let load = loadGate.begin() else { return }
+        // Unsaved edits from an editor that was torn down come back with the base
+        // and token they were typed against, so a stale draft still meets the
+        // save guard and the conflict alert rather than overwriting anything.
+        if let draft = trips.notesDrafts.draft(for: trip.id) {
+            guard loadGate.finish(load, succeeded: true) == .seed else { return }
+            blocks = draft.blocks
+            baseNotes = draft.base
+            token = draft.token
+            phase = .ready
+            return
+        }
         phase = .loading
         do {
             let copy = try await trips.refreshTripNotes(tripID: trip.id)
@@ -310,7 +335,9 @@ struct TripNotesEditorView: View {
         let result = await trips.saveTripNotes(tripID: trip.id, blocks: BlockDocumentEditor.cleaned(blocks),
                                                base: baseNotes, token: token)
         switch result {
-        case .saved: dismiss()
+        case .saved:
+            trips.notesDrafts.clear(trip.id)
+            dismiss()
         case let .conflict(theirs, newToken): conflict = Conflict(theirs: theirs, token: newToken)
         case let .failed(message): saveError = message   // her text stays on screen
         }
@@ -323,5 +350,11 @@ struct TripNotesEditorView: View {
         blocks = r.blocks
         baseNotes = r.base
         token = r.token
+        keepDraft()
+    }
+
+    private func keepDraft() {
+        guard phase == .ready else { return }
+        trips.notesDrafts.update(trip.id, blocks: blocks, base: baseNotes, token: token)
     }
 }

@@ -127,7 +127,44 @@ enum BlockSmartEdit {
     /// Stores runs and the plain `text` mirror the same way the editor's binding does.
     static func setRuns(_ runs: [RichRun], on block: inout ContentBlock) {
         block.runs = runs.isEmpty ? nil : runs
+        // Runs Horizon couldn't decode ride in `extra["runs"]` and are written
+        // back while the block is untouched. Once she edits it they are stale:
+        // left in place they would be saved beside the new text.
+        block.extra["runs"] = nil
         let plain = runs.plainText
         block.text = plain.isEmpty ? nil : plain
+    }
+
+    /// What the rich-text editor shows for a block: its runs, or its plain text
+    /// as one run when it has none.
+    static func editorRuns(_ block: ContentBlock) -> [RichRun] {
+        if let r = block.runs, !r.isEmpty { return r }
+        let t = block.text ?? ""
+        return t.isEmpty ? [] : [RichRun(text: t)]
+    }
+
+    /// A plain-text edit (the timeline and caption TextFields). Text is what
+    /// those fields show, so runs that no longer match it are dropped; left in
+    /// place they came back as the block's content after "Turn Into" text,
+    /// without what she typed (horizon#13).
+    static func setPlainText(_ text: String, on block: inout ContentBlock) {
+        block.text = text
+        if let runs = block.runs, runs.plainText != text { block.runs = nil }
+        block.extra["runs"] = nil   // undecodable runs: stale once the text changes
+    }
+
+    /// The block with `text` and `runs` agreeing, whichever the editor treats as
+    /// the content (horizon#13). Rich-text types show their runs, so the text
+    /// mirror is rebuilt from them; other types are edited as plain text, so
+    /// runs that disagree are dropped. Carousel's unsupported blocks are untouched.
+    static func reconciled(_ block: ContentBlock) -> ContentBlock {
+        var b = block
+        guard b.type != .unsupported else { return b }
+        if holdsRichText(b.type) {
+            if let runs = b.runs { if runs.isEmpty { b.runs = nil } else { setRuns(runs, on: &b) } }
+        } else if let runs = b.runs, runs.plainText != (b.text ?? "") {
+            b.runs = nil
+        }
+        return b
     }
 }

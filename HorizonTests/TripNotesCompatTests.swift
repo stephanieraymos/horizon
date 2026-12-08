@@ -349,11 +349,66 @@ final class TripNotesSaveTests: XCTestCase {
 
     func testKeepingBothSkipsSharedBlocksAndFixesClashingIDs() {
         let shared = block("same")
-        var mineCopy = shared; mineCopy.id = UUID()          // same content, different id
         var clash = block("new"); clash.id = shared.id      // new content, clashing id
-        let merged = TripNotesSync.keepingBoth(theirs: [shared], mine: [mineCopy, clash])
+        let merged = TripNotesSync.keepingBoth(theirs: [shared], mine: [shared, clash])
         XCTAssertEqual(merged.compactMap(\.text), ["same", "new"])
         XCTAssertEqual(Set(merged.map(\.id)).count, 2)
+    }
+
+    /// horizon#12: "keep both" compared ignoring ids, so her own blank lines (equal
+    /// in content to any blank line of theirs) were dropped, and a line she typed
+    /// that happened to match one of theirs vanished.
+    func testKeepingBothKeepsHerBlankLinesAndEqualLinesInOrder() {
+        let shared = block("Day 1"), theirBlank = block(""), theirs3 = block("Hotel")
+        let myBlank = block(""), myHotel = block("Hotel"), mine3 = block("Day 2")
+        let theirs = [shared, theirBlank, theirs3]
+        let merged = TripNotesSync.keepingBoth(theirs: theirs, mine: [shared, myBlank, myHotel, mine3])
+        XCTAssertEqual(merged.map(\.id), theirs.map(\.id) + [myBlank.id, myHotel.id, mine3.id])
+    }
+
+    /// A Carousel block whose `text` disagrees with its runs reaches "keep both"
+    /// raw on their side and reconciled on hers (the editor cleans it); it is the
+    /// same block and must not be appended a second time.
+    func testKeepingBothRecognisesAnUnreconciledBlockOfTheirs() {
+        var raw = ContentBlock(type: .text)
+        raw.runs = [RichRun(text: "Pack the")]
+        raw.text = "Pack the sunscreen"
+        let merged = TripNotesSync.keepingBoth(theirs: [raw], mine: BlockDocumentEditor.cleaned([raw]))
+        XCTAssertEqual(merged, [raw])
+    }
+
+    // MARK: horizon#12 — unsaved edits outlive the editor
+
+    func testDraftsKeepOnlyUnsavedEditsPerTrip() {
+        let other = UUID()
+        let base = [block("a")]
+        var drafts = TripNotesDrafts()
+        drafts.update(tripID, blocks: base, base: base, token: "t1")
+        XCTAssertNil(drafts.draft(for: tripID), "opening and changing nothing keeps no draft")
+        drafts.update(tripID, blocks: [block("b")], base: base, token: "t1")
+        drafts.update(other, blocks: [block("c")], base: nil, token: "t5")
+        XCTAssertEqual(drafts.draft(for: tripID)?.blocks.compactMap(\.text), ["b"])
+        XCTAssertEqual(drafts.draft(for: tripID)?.base, base)
+        XCTAssertEqual(drafts.draft(for: tripID)?.token, "t1")
+        drafts.update(tripID, blocks: base, base: base, token: "t1")
+        XCTAssertNil(drafts.draft(for: tripID), "typed back to the base: nothing to keep")
+        drafts.clear(other)
+        XCTAssertNil(drafts.draft(for: other))
+    }
+
+    /// A draft restored after the editor was torn down saves through the same
+    /// guard: if the notes moved meanwhile, she gets the conflict, not an overwrite.
+    func testRestoredDraftStillMeetsTheSaveGuard() async {
+        let base = [block("a")]
+        let row = FakeRow(notes: base, token: "t1")
+        let s = store(row)
+        s.notesDrafts.update(tripID, blocks: [block("typed before the remount")], base: base, token: "t1")
+        row.notes = [block("from Carousel")]; row.touch()
+        let d = s.notesDrafts.draft(for: tripID)!
+        let result = await s.saveTripNotes(tripID: tripID, blocks: d.blocks, base: d.base, token: d.token)
+        guard case .conflict = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(row.writes, 0)
+        XCTAssertNotNil(s.notesDrafts.draft(for: tripID), "a conflict keeps the draft")
     }
     func testKeepingBothReIdsClashingChildren() throws {
         let theirsJSON = """

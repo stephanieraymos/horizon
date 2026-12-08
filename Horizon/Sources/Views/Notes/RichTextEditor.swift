@@ -93,6 +93,12 @@ private struct _RichTextEditor: UIViewRepresentable {
         RichTextCoordinator(runs: $runs, config: config, onPlainChange: onPlainChange)
     }
 
+    /// A deleted row: stop its coordinator writing through the stale binding.
+    static func dismantleUIView(_ tv: UITextView, coordinator: RichTextCoordinator) {
+        tv.delegate = nil
+        coordinator.detach()
+    }
+
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
         tv.delegate = context.coordinator
@@ -156,6 +162,12 @@ private struct _RichTextEditor: NSViewRepresentable {
 
     func makeCoordinator() -> RichTextCoordinator {
         RichTextCoordinator(runs: $runs, config: config, onPlainChange: onPlainChange)
+    }
+
+    /// A deleted row: stop its coordinator writing through the stale binding.
+    static func dismantleNSView(_ tv: NSTextView, coordinator: RichTextCoordinator) {
+        tv.delegate = nil
+        coordinator.detach()
     }
 
     func makeNSView(context: Context) -> NSTextView {

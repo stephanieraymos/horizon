@@ -64,19 +64,29 @@ struct ContentBlockRow: View {
 
     /// Two-way bridge between the editor's run array and the block's stored
     /// runs (+ plain `text` mirror for search/preview).
-    private var runsBinding: Binding<[RichRun]> {
+    private var runsBinding: Binding<[RichRun]> { Self.runsBinding($block) }
+
+    static func runsBinding(_ block: Binding<ContentBlock>) -> Binding<[RichRun]> {
         Binding(
-            get: {
-                if let r = block.runs, !r.isEmpty { return r }
-                let t = block.text ?? ""
-                return t.isEmpty ? [] : [RichRun(text: t)]
-            },
+            get: { BlockSmartEdit.editorRuns(block.wrappedValue) },
             set: { newRuns in
-                block.runs = newRuns.isEmpty ? nil : newRuns
-                let plain = newRuns.plainText
-                block.text = plain.isEmpty ? nil : plain
+                // ONE write. Keystrokes flushed into this view while SwiftUI is
+                // mid-update (a new block's becomeFirstResponder resigns this one)
+                // see `block` as a stale snapshot and their writes land later; a
+                // second write (`block.text = …`) re-read that snapshot and put
+                // its old runs back over the new ones.
+                var b = block.wrappedValue
+                BlockSmartEdit.setRuns(newRuns, on: &b)
+                block.wrappedValue = b
             }
         )
+    }
+
+    /// The timeline and caption TextFields edit plain text; runs that stop
+    /// matching it are dropped (`BlockSmartEdit.setPlainText`, horizon#13).
+    private var plainTextBinding: Binding<String> {
+        Binding(get: { block.textValue },
+                set: { BlockSmartEdit.setPlainText($0, on: &block) })
     }
 
     private func richConfig(size: CGFloat, weight: Font.Weight = .regular,
@@ -242,7 +252,7 @@ struct ContentBlockRow: View {
                 TextField("Title", text: $block.label.orEmpty())
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                TextField("What happened…", text: $block.textValue, axis: .vertical)
+                TextField("What happened…", text: plainTextBinding, axis: .vertical)
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -436,7 +446,9 @@ private struct ImageBlockView: View {
                 }
                 .scaledToFit()
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                TextField("Caption (optional)", text: $block.textValue)
+                TextField("Caption (optional)", text: Binding(
+                    get: { block.textValue },
+                    set: { BlockSmartEdit.setPlainText($0, on: &block) }))
                     .font(.caption).foregroundStyle(.secondary)
             } else {
                 HStack(spacing: Theme.Spacing.m) {

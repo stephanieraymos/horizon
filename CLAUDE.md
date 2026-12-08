@@ -111,8 +111,10 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   `ContentBlock.reIdentified` whenever a block gets a new id.
 - **An attributed-string value must be archivable.** Copy/drag runs `NSKeyedArchiver`
   over the selection; a plain NSObject value throws `encodeWithCoder:`. `.horizonRunExtra`
-  holds canonical JSON (a String, `RunExtraAttribute`), and the coordinator strips it
-  from typing attributes so new words don't join a link/strike run.
+  holds canonical JSON (a String, `RunExtraAttribute`). The coordinator strips it from
+  typing attributes at a run's EDGE, so a word typed after a link doesn't join it, but
+  keeps it strictly inside a run (`RunExtraAttribute.isInsideRun`), so a word typed
+  mid-link stays in the link instead of splitting it in two (horizon#12).
 - **`coordinator.runs` must be re-pointed on every update** (`updateUIView` and
   `updateNSView`). `ForEach($blocks)` element bindings are index-based, so a binding
   captured in `init` reads and writes another block after an insert or delete above.
@@ -133,6 +135,34 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   string (`.eq("updated_at", token)` + `.select`). The editor reads notes + token fresh
   on open (`refreshTripNotes`). Never add `notes_content` to `Trip.encode`: a whole-row
   upsert would overwrite Carousel's edits.
+- **`BlockSmartEdit.reconciled` is the save choke point** (via `BlockDocumentEditor.cleaned`
+  and `saveTripNotes`): it makes every block's `text` agree with its `runs` before anything
+  is written (horizon#13). `cleaned` then drops only TRAILING empty rich blocks; blank lines
+  between paragraphs are content, as in Carousel.
+- **Edit a block's text in exactly one write.** Fields that are not the rich editor (timeline,
+  caption) go through `BlockSmartEdit.setPlainText`; the rich editor through
+  `ContentBlockRow.runsBinding`, which builds the new block from one read and assigns it
+  once. Both clear undecodable `extra["runs"]`, which an untouched block round-trips.
+  A two-step setter (`text = …` then `runs = …`) re-reads a snapshot that is stale when
+  UIKit flushes queued keys during a SwiftUI update.
+- **Record what was WRITTEN, never a readback.** Return focuses the new block from inside
+  `updateUIView`; the old text view resigns there and UIKit flushes queued keystrokes into
+  it synchronously, inside the update pass, where binding reads return the pre-update value.
+  `pushModel` recorded the readback, `syncFromModel` then accepted that stale value as her
+  own echo and reset the storage: the words typed straight after Return were lost
+  (2026-12-08, measured on the iOS 27.0 simulator). Tests:
+  `testKeysTypedWhileTheBindingReadsAStaleSnapshotAreKept`.
+- **Rows detach on dismantle** (`dismantleUIView` / `dismantleNSView`): a deleted row's
+  coordinator must not write late through its index binding into the block that moved up.
+- **Unsaved trip-note edits live in `TripsStore.notesDrafts`** (in memory, per trip,
+  `@ObservationIgnored`), because a tab re-tap or the sidebar shell's `.id(selection)`
+  remount tears the editor down without asking. A draft carries the base and token it was
+  typed against, so a restored draft still meets the `updated_at` guard and the conflict
+  alert. Cleared on Save and Discard; not cleared on sign-out (no store reset exists yet).
+- **Block ids are made unique on decode** (`TripNotesSync.uniqueIDs`, from RichBlocks
+  3fcb9d7), DETERMINISTICALLY: the save guard compares whole blocks, ids included, so a
+  random re-id would make every save a false conflict. Non-UUID ids are still re-id'd
+  randomly in `ContentBlock` decode, which has exactly that effect for such a document.
 - **An alert whose buttons need state uses `alert(..., presenting:)`.** The
   `isPresented` setter clears the state before the button action runs, so a button
   reading `@State` sees nil and does nothing.

@@ -1,5 +1,8 @@
 import { assertEquals } from "jsr:@std/assert@1"
-import { classifyAnthropic, MAX_TEXT_CHARS, parseRequest, parseResponse, STATUS, TOOL, userContent } from "./logic.ts"
+import {
+  CALL_TIMEOUT_MS, classifyAbort, classifyAnthropic, LONG_PASTE_CHARS, MAX_TEXT_CHARS, parseRequest, parseResponse, reserveOutcome,
+  STATUS, TOOL, userContent,
+} from "./logic.ts"
 
 const toolBody = (items: unknown, stop = "tool_use") => ({
   stop_reason: stop,
@@ -66,4 +69,22 @@ Deno.test("throttle and one-at-a-time codes have their statuses", () => {
   assertEquals(STATUS.rate_limited, 429)
   assertEquals(STATUS.one_at_a_time, 422)
   assertEquals(STATUS.unauthorized, 401)
+})
+
+Deno.test("reserveOutcome: only an allowed family under both caps goes ahead", () => {
+  assertEquals(reserveOutcome("ok"), null)
+  assertEquals(reserveOutcome("not_allowed"), "not_available")
+  assertEquals(reserveOutcome("user_limit"), "rate_limited")
+  assertEquals(reserveOutcome("global_limit"), "rate_limited")
+  assertEquals(reserveOutcome(true), "try_later")
+  assertEquals(reserveOutcome(null), "try_later")
+  assertEquals(STATUS.not_available, 403)
+})
+
+Deno.test("an aborted call on a long paste asks for one booking at a time", () => {
+  assertEquals(classifyAbort(LONG_PASTE_CHARS + 1), "one_at_a_time")
+  assertEquals(classifyAbort(MAX_TEXT_CHARS), "one_at_a_time")
+  assertEquals(classifyAbort(800), "try_later")
+  // The abort must fire before the function's own wall clock limit.
+  assertEquals(CALL_TIMEOUT_MS < 60000, true)
 })

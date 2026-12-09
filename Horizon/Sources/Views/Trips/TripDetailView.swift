@@ -306,10 +306,11 @@ struct TripDetailView: View {
         .confirmationDialog("Delete this \(current.kind.label.lowercased())?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete \(current.kind.label)", role: .destructive) {
                 Task {
-                    // Delete first: a refused delete must not cost the plan its countdown.
+                    // The database drops the countdown copy with the trip (trigger
+                    // fam_trips_drop_plan_copy); a refused delete leaves both.
                     let plan = current
                     guard await trips.delete(plan) else { return }
-                    await events.deleteForTrip(plan.id)
+                    events.forgetDeletedTrip(plan.id)
                     dismiss()
                 }
             }

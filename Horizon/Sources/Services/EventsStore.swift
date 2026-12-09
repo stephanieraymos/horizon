@@ -416,6 +416,16 @@ final class EventsStore {
     /// "Not going" keeps the link (`keepingLinks: true`): an archived plan isn't
     /// listed, so the countdown shows on its own anyway, and Restore finds it
     /// still linked instead of writing a second row for the same day.
+    /// After the plan itself was deleted: the `fam_trips_drop_plan_copy` trigger
+    /// (migration 20261209190000) already removed the copy and unlinked the rest in
+    /// the same transaction, so only local state changes. A second request could
+    /// fail and orphan the copy, which is why it moved to the database.
+    func forgetDeletedTrip(_ tripID: UUID) {
+        flight.noteWrite()
+        events.removeAll { $0.tripID == tripID && $0.isPlanCopy }
+        for i in events.indices where events[i].tripID == tripID { events[i].tripID = nil }
+    }
+
     func deleteForTrip(_ tripID: UUID, keepingLinks: Bool = false) async {
         do {
             try await supabase.from("fam_events").delete()

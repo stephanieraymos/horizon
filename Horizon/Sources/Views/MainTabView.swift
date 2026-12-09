@@ -118,9 +118,17 @@ struct MainTabView: View {
         // Outside the `if` above on purpose: a sheet presented HERE is not part
         // of either shell, so a fold swaps the shell underneath it and the
         // editor (with its unsaved `@State` draft) stays on screen (horizon#9).
-        .sheet(item: $continuity.editor, onDismiss: { continuity.editorDidDismiss() }) {
+        // The generation is captured at render: a dismissal that arrives after an
+        // account change belongs to the old account and is ignored.
+        .sheet(item: $continuity.editor,
+               onDismiss: { [generation = continuity.generation] in
+                   continuity.editorDidDismiss(generation: generation)
+               }) {
             ShellEditorView(editor: $0)
         }
+        // Recovers a dismissal whose onDismiss never came (this view unmounted
+        // mid-close); otherwise every editor would be refused from then on.
+        .onAppear { continuity.shellDidAppear() }
         .environment(continuity)
     }
 }
@@ -144,7 +152,9 @@ final class ShellContinuity {
     /// A plan or countdown editor opened from inside a tab. `MainTabView`
     /// presents it above the shell, so folding mid-edit keeps the editor and
     /// everything typed into it; an in-tab sheet was torn down with the shell.
-    var editor: ShellEditor?
+    var editor: ShellEditor? {
+        didSet { if editor == nil, shown != nil, closingSince == nil { closingSince = now() } }
+    }
     /// Bumped when the root editor sheet has finished closing, so a pushed screen
     /// can pop after its item was deleted from the editor (a pop issued while the
     /// sheet is still animating away can be dropped).
@@ -171,6 +181,17 @@ final class ShellContinuity {
     /// The plan the editor that last closed belonged to (`ShellEditor.tripID`), so
     /// only that plan's screen reloads on `editorDismissals`.
     private(set) var lastDismissedTripID: UUID?
+    /// Bumped by `resetForAccountChange`. The root sheet's `onDismiss` passes the
+    /// value it was rendered with, so a late dismissal from the previous account's
+    /// sheet cannot clear (or open a queued request over) the new account's editor.
+    private(set) var generation = 0
+    /// When `editor` went nil while `shown` was still set: the sheet started closing.
+    /// A sheet's close animation takes well under a second; past `staleAfter` the
+    /// `onDismiss` is presumed lost (its shell unmounted) and `present` recovers.
+    private var closingSince: Date?
+    static let staleAfter: TimeInterval = 2
+    /// Injectable for tests.
+    var now: () -> Date = Date.init
 
     /// Opens `kind` unless an editor is up or still closing: a second request must
     /// not replace (and so discard) the draft on screen. Returns whether it opened.
@@ -181,9 +202,11 @@ final class ShellContinuity {
 
     @discardableResult
     func present(_ request: ShellEditor) -> Bool {
+        if isStaleClosing { finishDismissal(openingPending: false) }
         guard editor == nil, shown == nil else { return false }
-        editor = request
         shown = request
+        closingSince = nil
+        editor = request
         return true
     }
 
@@ -194,13 +217,38 @@ final class ShellContinuity {
         if !present(request) { pending.append(request) }
     }
 
-    func editorDidDismiss() {
+    /// The root sheet has finished closing. Ignored unless it matches what this
+    /// model thinks is closing: a dismissal from before an account change
+    /// (`generation`), with nothing closing (already recovered), or while the
+    /// editor it would close is still on screen.
+    func editorDidDismiss(generation: Int? = nil) {
+        if let generation, generation != self.generation { return }
+        guard shown != nil, editor == nil else { return }
+        finishDismissal(openingPending: true)
+    }
+
+    /// A shell appeared (a remount, or a fold swapping shells). A `shown` with no
+    /// `editor`, closing for longer than any sheet animation, was left by a shell
+    /// that unmounted before its `onDismiss` came: finish it and open what queued.
+    /// Gated on the age so a fold mid-dismissal does not open the next sheet while
+    /// the last one is still animating away.
+    func shellDidAppear() {
+        if isStaleClosing { finishDismissal(openingPending: true) }
+    }
+
+    private var isStaleClosing: Bool {
+        guard editor == nil, shown != nil, let since = closingSince else { return false }
+        return now().timeIntervalSince(since) > Self.staleAfter
+    }
+
+    private func finishDismissal(openingPending: Bool) {
         let closed = shown
         shown = nil
+        closingSince = nil
         lastDismissedTripID = closed?.tripID
         editorDismissals += 1
         closed?.onDismiss?()
-        if editor == nil, !pending.isEmpty {
+        if openingPending, editor == nil, !pending.isEmpty {
             present(pending.removeFirst())
         }
     }
@@ -208,8 +256,10 @@ final class ShellContinuity {
     /// Sign-out or a different account (RootView): nothing the old account had
     /// open, pushed or typed may survive into the next one.
     func resetForAccountChange() {
-        editor = nil
+        generation += 1   // the old sheet's late onDismiss is now ignored
         shown = nil   // the shell is torn down on sign-out; its onDismiss may never come
+        closingSince = nil
+        editor = nil
         pending = []
         openTrip = nil
         showsNotes = false

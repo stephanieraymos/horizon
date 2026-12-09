@@ -7,10 +7,35 @@ export const MAX_TEXT_CHARS = 12000
 export const MAX_ITEMS = 20
 
 export type ErrCode = "bad_input" | "unauthorized" | "too_large" | "credits_exhausted" | "try_later" | "upstream" | "refused"
-  | "rate_limited" | "one_at_a_time"
+  | "rate_limited" | "one_at_a_time" | "not_available"
 export const STATUS: Record<ErrCode, number> = {
   bad_input: 400, unauthorized: 401, too_large: 413, credits_exhausted: 503, try_later: 503, upstream: 502, refused: 422,
-  rate_limited: 429, one_at_a_time: 422,
+  rate_limited: 429, one_at_a_time: 422, not_available: 403,
+}
+
+// The model call is aborted after this long. A paste holding many bookings needs more output time
+// than this, so the abort (not max_tokens) is what a long paste actually hits.
+export const CALL_TIMEOUT_MS = 45000
+// Above this many characters an aborted call is read as "too much at once" rather than a slow service.
+export const LONG_PASTE_CHARS = 4000
+
+// fam_horizon_ai_draft_reserve() -> the code to fail with, or null to go ahead.
+// not_allowed = signed out or the family is not on fam_ai_allowed_families; global_limit and
+// user_limit are today's (UTC) ceilings. Anything unexpected (an older boolean answer) is refused.
+export function reserveOutcome(result: unknown): ErrCode | null {
+  switch (result) {
+    case "ok": return null
+    case "not_allowed": return "not_available"
+    case "global_limit":
+    case "user_limit": return "rate_limited"
+    default: return "try_later"
+  }
+}
+
+// The call was aborted (timeout) or its body could not be read in time. A long paste is
+// almost always the cause, so ask for one booking at a time; a short one is a slow service.
+export function classifyAbort(textChars: number): ErrCode {
+  return textChars > LONG_PASTE_CHARS ? "one_at_a_time" : "try_later"
 }
 
 export const TYPES = ["flight", "lodging", "car", "rail", "ferry", "dining", "activity", "themepark", "event", "other"] as const

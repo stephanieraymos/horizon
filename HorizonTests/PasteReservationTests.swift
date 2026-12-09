@@ -108,6 +108,8 @@ final class PasteReservationTests: XCTestCase {
         XCTAssertEqual(ReservationDraftError(code: "try_later"), .busy)
         XCTAssertEqual(ReservationDraftError(code: "too_large"), .tooLong)
         XCTAssertEqual(ReservationDraftError(code: "unauthorized"), .signedOut)
+        XCTAssertEqual(ReservationDraftError(code: "not_available"), .notAvailable)
+        XCTAssertEqual(ReservationDraftError.notAvailable.errorDescription?.contains("not available for this account"), true)
         XCTAssertEqual(ReservationDraftError(code: "refused"), .refused)
         XCTAssertEqual(ReservationDraftError(code: "upstream"), .failed)
         XCTAssertEqual(ReservationDraftError(code: nil), .failed)

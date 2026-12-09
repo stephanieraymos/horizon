@@ -69,6 +69,10 @@ as `anchor + rate × weeks − used`; that overstates the balance near the cap.
   `onDismiss:` runs first, so a hand-off like paste → reservation editor needs no sleep). A plan reloads
   on `editorDismissals` only when `lastDismissedTripID` is its own (`\.sheetOwnerTripID`, set by
   `TripDetailView`). `ShellContinuity` is owned by RootView and cleared on an account change.
+  `onDismiss` can be lost (MainTabView unmounts mid-close) or late (after the reset): `editorDidDismiss
+  (generation:)` ignores a dismissal from before `resetForAccountChange` or one that matches nothing
+  closing, and `present` / `shellDidAppear` finish a close older than `staleAfter` (2 s), so `shown`
+  can never block editors forever.
 - **A screen pushed from a tab root keeps its push in `continuity.pushes[tab]`**, so the trip/event under
   the editor is still there after the swap. After a delete from that editor, pop via `editorDismissals`
   (CountdownDetailView `popIfDeleted`).
@@ -117,7 +121,11 @@ plan instead. A linked row that is NOT a copy is a countdown the plan was made f
 
 - `syncCountdown` must never rewrite it (it used to — an annual anniversary became a
   one-off "Vacation ✈️").
-- `deleteForTrip` deletes only the copy and unlinks the rest (it used to delete all).
+- `deleteForTrip` deletes only the copy and unlinks the rest (it used to delete all); it is used for
+  "Not going" (archive). **Deleting a plan does this in the database**: trigger
+  `fam_trips_drop_plan_copy` (AFTER DELETE on fam_trips, migration `20261209190000`) applies the same
+  rule in the trip's transaction, and the app only calls `EventsStore.forgetDeletedTrip` (local). A
+  second request used to orphan the copy if it failed; `fam_events.trip_id` has no foreign key.
 - Unlinking needs an explicit JSON null (`TripLinkPatch`); a synthesized Encodable
   drops a nil optional and PostgREST gets an empty update that changes nothing.
 
@@ -401,12 +409,19 @@ differently, since focus is a fraction of the spare area, not a point.
 
 ## parse-reservation: AI drafts are family-only and capped (horizon#17, 2026-12-09)
 
-- **Signed in is not enough**: the family project allows sign-up, so the function also requires
-  `fam_current_family_id()` (caller's JWT) and answers `unauthorized` (401) without a family row.
-- **Per-user daily cap of 40** (UTC day): `fam_horizon_ai_draft_reserve()` (SECURITY DEFINER, migration
-  `20261209120000`) atomically bumps `fam_horizon_ai_usage` and returns false at the cap →
-  `rate_limited` (429). It is called only after the body validates, right before the model call.
-- **A `max_tokens` stop is `one_at_a_time`** (422, "paste one booking at a time"); max_tokens is 12000.
+- **Signed in is not enough, and neither is having a family**: the family project allows sign-up and
+  `handle_new_user` gives every new login a people row and its own family. Access is an ALLOWLIST,
+  `fam_ai_allowed_families` (migration `20261209180000`; RLS on, no client grants, no policies),
+  seeded with only the owner's family. Add a family there by SQL; there is no app path.
+- **One gate, in the database**: `fam_horizon_ai_draft_reserve()` (SECURITY DEFINER) returns text:
+  `not_allowed` (no uid, or family not on the allowlist) → `not_available` (403, "not available for
+  this account"); `global_limit` (200 per UTC day across everyone, advisory-locked) and `user_limit`
+  (40 per user per UTC day, `fam_horizon_ai_usage`) → `rate_limited` (429); `ok` → model call.
+  Anything else is `try_later`. The edge function relies on this result alone (`reserveOutcome` in
+  logic.ts); it is called only after the body validates, right before the model call.
+- **A long paste hits the 45 s abort (`CALL_TIMEOUT_MS`), not max_tokens (12000).** An abort on a
+  paste over 4000 chars (`LONG_PASTE_CHARS`, `classifyAbort`) is `one_at_a_time` (422, "paste one
+  booking at a time"), a shorter one `try_later`; a `max_tokens` stop is also `one_at_a_time`.
   The app maps every code in `ReservationDrafter`; a new server code needs a case there too.
 - **Times are device-local wall clock** (`HH:MM` as written in the email, no zone), like `event_time`.
 - **The live model call has never been verified end to end** (only `deno test` on logic.ts and the 401).

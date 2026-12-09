@@ -198,4 +198,79 @@ final class ShellContinuityTests: XCTestCase {
         XCTAssertFalse(continuity.showsNotes)
         XCTAssertTrue(continuity.present(.event(existing: nil)), "the next account can open an editor at once")
     }
+
+    // MARK: stale state and mismatched dismissals (2026-12-09)
+
+    /// The shell unmounted while its sheet was closing, so onDismiss never came.
+    /// Within the animation window present still refuses; past it, it recovers.
+    func testALostDismissalIsRecoveredOnceItIsStale() {
+        let continuity = ShellContinuity()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        continuity.now = { clock }
+        let trip = Trip(familyID: UUID(), name: "Maui")
+        continuity.present(.editTrip(trip), tripID: trip.id)
+        continuity.editor = nil // closing; its onDismiss is never delivered
+
+        clock += 0.5
+        XCTAssertFalse(continuity.present(.event(existing: nil)), "still inside the close animation")
+        clock += ShellContinuity.staleAfter
+        XCTAssertTrue(continuity.present(.event(existing: nil)), "a lost onDismiss must not block editors forever")
+        XCTAssertEqual(continuity.lastDismissedTripID, trip.id, "the lost dismissal still counts for its plan")
+        XCTAssertEqual(continuity.editorDismissals, 1)
+    }
+
+    func testAShellAppearingAfterALostDismissalOpensWhatQueued() {
+        let continuity = ShellContinuity()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        continuity.now = { clock }
+        continuity.present(.event(existing: nil))
+        continuity.enqueue(ShellEditor(kind: .view { AnyView(Text("Queued")) }))
+        continuity.editor = nil
+
+        continuity.shellDidAppear() // a fold mid-close: too early, nothing opens
+        XCTAssertNil(continuity.editor)
+        XCTAssertEqual(continuity.pending.count, 1)
+
+        clock += ShellContinuity.staleAfter + 1
+        continuity.shellDidAppear()
+        guard case .view? = continuity.editor?.kind else { return XCTFail("the queued sheet should open") }
+        XCTAssertTrue(continuity.pending.isEmpty)
+    }
+
+    /// The old account's sheet finishes closing after the reset, while the new
+    /// account already has an editor up: that dismissal must change nothing.
+    func testALateDismissalFromBeforeAnAccountChangeIsIgnored() {
+        let continuity = ShellContinuity()
+        let oldGeneration = continuity.generation
+        var closed = 0
+        continuity.present(ShellEditor(kind: .event(existing: nil), onDismiss: { closed += 1 }))
+        continuity.resetForAccountChange()
+
+        XCTAssertTrue(continuity.present(.event(existing: nil)))
+        let newEditor = continuity.editor?.id
+        continuity.editor = nil // the new editor is closing
+        continuity.editorDidDismiss(generation: oldGeneration) // the old sheet's late onDismiss
+        XCTAssertEqual(closed, 0, "the old account's hand-off must not run")
+        XCTAssertEqual(continuity.editorDismissals, 0)
+        XCTAssertFalse(continuity.present(.event(existing: nil)),
+                       "the new editor is still closing; the stale dismissal must not free the sheet")
+
+        continuity.editorDidDismiss(generation: continuity.generation)
+        XCTAssertEqual(continuity.editorDismissals, 1)
+        XCTAssertTrue(continuity.present(.event(existing: nil)))
+        XCTAssertNotEqual(continuity.editor?.id, newEditor)
+    }
+
+    func testADismissalThatMatchesNothingClosingIsIgnored() {
+        let continuity = ShellContinuity()
+        continuity.editorDidDismiss() // nothing was ever shown
+        XCTAssertEqual(continuity.editorDismissals, 0)
+
+        continuity.present(.event(existing: nil))
+        let up = continuity.editor?.id
+        continuity.editorDidDismiss() // the editor is still on screen
+        XCTAssertEqual(continuity.editor?.id, up)
+        XCTAssertEqual(continuity.editorDismissals, 0)
+        XCTAssertFalse(continuity.present(.event(existing: nil)), "the open editor is still protected")
+    }
 }

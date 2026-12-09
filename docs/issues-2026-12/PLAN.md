@@ -82,3 +82,15 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - Closed as shipped: horizon #3 #5 #6 #7 #8 #11 #12 #13 #14; popcorn #32 #34 #35 #36 #37 #38 #39. Unverified items are in each closing comment.
 - Open, partly done: horizon #2 (silent AttendeesStore failures, StorageImageKit, editors closing on failed save), #4 (App Store Duo screenshot sets, needed by April 2027), #9 (some sheets still lose drafts on fold), #10 (Apple Passwords save needs a web domain; switch to the shared BiometricAuth).
 - Open, not started: horizon #15 #16 #17; popcorn #40.
+
+## Round 2 (2026-12-09): pushed, not shipped (replaces the "open" statuses above)
+| Ticket | Status | Commits | Unverified |
+|---|---|---|---|
+| horizon#4 | closed, not planned (TestFlight only) | - | - |
+| horizon#2 | done, awaiting ship | a92d012, 65bab84 | live request counts |
+| horizon#9 | done except pushed screens inside a plan | 65bab84, aa079ee | any real fold |
+| horizon#10 | done, awaiting ship | a0667cb | needs Associated Domains profile (her step) |
+| horizon#15 | done, awaiting ship | 65bab84 | on-device typing |
+| horizon#16 | done, awaiting ship | cf112da | on-device offline launch |
+| horizon#17 | done, awaiting ship | 897d0bc, aa079ee | live model call, daily cap |
+| popcorn#40 | phases 1-3 pushed; phase 4 in progress; phase 5 needs her yes | bc5c127, 5540022, 43558db | live search/save/AI, camera scan |

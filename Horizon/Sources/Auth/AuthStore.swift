@@ -1,3 +1,4 @@
+import BiometricAuth
 import Foundation
 import Observation
 import Supabase
@@ -9,21 +10,40 @@ final class AuthStore {
     var isLoading = false
     var error: String?
 
-    /// Set after a successful password sign-in when biometrics are available and the stored item is
-    /// absent or for another email (horizon#10). Holds the plaintext password until she answers, so it
-    /// is cleared on sign-out, on expiry and whenever the session goes away. Present it only through
-    /// `biometricOfferToPresent`.
-    var pendingBiometricOffer: StoredCredential?
-    /// Why the last Face ID save failed; shown by `biometricOfferAlert`, since `error` only shows on SignInView.
-    var biometricSaveError: String?
-    private(set) var lastSignInRejected = false
+    /// Face ID sign-in (`BiometricAuth`, horizon#10): the saved credential, the
+    /// "Use Face ID next time?" offer and the button's state.
+    let biometric: BiometricSignIn
 
-    /// The offer the alert may show now: only for the account that is signed in.
-    var biometricOfferToPresent: StoredCredential? {
-        guard let offer = pendingBiometricOffer,
-              let email = session?.user.email,
-              BiometricCredentialGate.sameEmail(offer.email, email) else { return nil }
-        return offer
+    /// What this app has always written to the keychain, so nobody re-enrols.
+    nonisolated static let biometricConfiguration = BiometricSignInConfiguration(
+        service: "com.stephanieraymos.horizon.biometric-signin",
+        reason: "Sign in to Horizon",
+        appName: "Horizon",
+        layout: .accountIsEmailJSON,
+        protection: .biometryCurrentSet,
+        declineMemory: .none,
+        supportsMac: false,   // the biometric keychain item is unverified on the Mac
+        logSubsystem: "com.stephanieraymos.horizon")
+
+    /// The offer may show only for the account it was typed for, while that account is signed in.
+    var biometricOfferAllowed: Bool {
+        Self.offerBelongs(biometric.offer?.email, to: session?.user.email)
+    }
+
+    nonisolated static func offerBelongs(_ offerEmail: String?, to signedInEmail: String?) -> Bool {
+        guard let offerEmail, let signedInEmail else { return false }
+        return trimmed(offerEmail).lowercased() == trimmed(signedInEmail).lowercased()
+    }
+
+    private nonisolated static func trimmed(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The unanswered offer holds a plaintext password, so it goes with the session.
+    /// The saved keychain item is kept: signing out is when the button is wanted.
+    private func dropBiometricOffer() {
+        biometric.declineOffer()   // `.none` decline memory: nothing is remembered
+        biometric.message = nil
     }
 
     /// False until the stored session has been read at launch (the first
@@ -48,6 +68,7 @@ final class AuthStore {
     var userID: UUID? { session?.user.id }
 
     init() {
+        biometric = BiometricSignIn(configuration: Self.biometricConfiguration)
         Task { await observeAuthState() }
     }
 
@@ -59,88 +80,37 @@ final class AuthStore {
                 isInitialSession: event == .initialSession,
                 hasSession: newSession != nil,
                 hasStoredSession: supabase.auth.currentSession != nil) == .storedSessionUnavailable
-            if newSession == nil {
-                pendingBiometricOffer = nil
-                biometricSaveError = nil
-            }
+            // Only the offer: a nil session also arrives mid biometric sign-in,
+            // where `message` is the line SignInView is about to show.
+            if newSession == nil { biometric.declineOffer() }
         }
     }
 
-    func signIn(email: String, password: String, offerBiometrics: Bool = true) async {
-        let email = BiometricCredentialGate.trimmed(email)
+    func signIn(email: String, password: String) async {
+        let email = Self.trimmed(email)
         isLoading = true
         error = nil
-        lastSignInRejected = false
-        pendingBiometricOffer = nil   // an unanswered offer belongs to the sign-in before this one
+        biometric.message = nil
         do {
             session = try await supabase.auth.signIn(email: email, password: password)
             authResolved = true
             storedSessionUnavailable = false
-            if offerBiometrics {
-                let gate = BiometricCredentialGate(store: KeychainBiometricCredentialStore(),
-                                                   biometricsAvailable: BiometricAvailability.isAvailable)
-                // Same email already stored: refresh its password silently so a reset leaves nothing stale.
-                // A refresh that FAILED (false) falls through to the offer, so she is asked again.
-                let refreshed = await Task.detached { gate.refreshIfSameEmail(email: email, password: password) }.value
-                if !refreshed, gate.biometricsAvailable {
-                    pendingBiometricOffer = StoredCredential(email: email, password: password)
-                }
-            }
+            // Refreshes the saved password for the same account, or raises the offer.
+            await biometric.passwordSignInSucceeded(email: email, password: password)
         } catch {
-            lastSignInRejected = Self.isInvalidCredentials(error)
             self.error = error.localizedDescription
         }
         isLoading = false
     }
 
-    /// True only when the server positively rejected the email/password (not offline, not a 5xx).
-    nonisolated static func isInvalidCredentials(_ error: Error) -> Bool {
-        guard let auth = error as? AuthError, case let .api(message, code, _, response) = auth else { return false }
-        return code == .invalidCredentials
-            || (response.statusCode == 400 && message.localizedCaseInsensitiveContains("Invalid login credentials"))
-    }
-
-    /// Stored-credential sign-in for the Face ID / Touch ID button. `isLoading` is set BEFORE the keychain
-    /// read so a second tap cannot queue another prompt; the read itself runs off the main actor.
-    @discardableResult
-    func signInWithBiometrics(gate: BiometricCredentialGate = BiometricCredentialGate(store: KeychainBiometricCredentialStore(), biometricsAvailable: BiometricAvailability.isAvailable)) async -> BiometricSignInResult {
-        guard !isLoading else { return .cancelled }
-        isLoading = true
+    /// The Face ID / Touch ID button. Failures are worded by the kit (`biometric.message`).
+    func signInWithBiometrics() async {
+        guard !isLoading else { return }
         error = nil
-        defer { isLoading = false }
-        let result = await gate.signIn { cred in
-            await self.signIn(email: cred.email, password: cred.password, offerBiometrics: false)
-            if self.isSignedIn { return .success }
-            if self.lastSignInRejected { return .rejected }
-            return .transient
-        }
-        let label = BiometricAvailability.label
-        switch result {
-        case .unavailable:
-            error = "\(label) sign-in was reset. Sign in with your password."
-        case .notRecognised:
-            // Also what a changed enrollment can look like, so always point at the password.
-            error = "\(label) didn't recognise you. Sign in with your password."
-        case .failed:
-            error = "Couldn't use \(label) just now. Sign in with your password."
-        case .rejected:
-            error = "Your saved password no longer works. Sign in with your password."
-        case .transient:
-            error = "Couldn't reach Horizon. Try again."
-        default: break
-        }
-        return result
-    }
-
-    /// Saves the credential the alert captured, off the main actor. A failure is shown, not swallowed.
-    func acceptBiometricOffer(_ cred: StoredCredential) {
-        pendingBiometricOffer = nil
-        let gate = BiometricCredentialGate(store: KeychainBiometricCredentialStore(),
-                                           biometricsAvailable: BiometricAvailability.isAvailable)
-        let label = BiometricAvailability.label
-        Task {
-            let saved = await Task.detached { gate.save(email: cred.email, password: cred.password) }.value
-            if !saved, isSignedIn { biometricSaveError = "Couldn't turn on \(label) sign-in on this device." }
+        await biometric.signIn { email, password in
+            session = try await supabase.auth.signIn(email: email, password: password)
+            authResolved = true
+            storedSessionUnavailable = false
         }
     }
 
@@ -155,13 +125,11 @@ final class AuthStore {
         isLoading = false
     }
 
-    /// The stored Face ID credential is KEPT (horizon#10): signing out is when the button is
-    /// wanted. Only the unanswered offer, which holds a plaintext password, is dropped.
+    /// The stored Face ID credential is KEPT (horizon#10).
     func signOut() async {
         authResolved = true
         storedSessionUnavailable = false
-        pendingBiometricOffer = nil
-        biometricSaveError = nil
+        dropBiometricOffer()
         try? await supabase.auth.signOut()
         session = nil
         lastPermissionRecovery = nil
@@ -276,7 +244,7 @@ final class AuthStore {
         try? await supabase.auth.signOut(scope: .local)
         session = nil
         storedSessionUnavailable = false
-        pendingBiometricOffer = nil
+        dropBiometricOffer()
         lastPermissionRecovery = nil
         error = "Your session expired. Sign in again to pick up where you left off."
     }

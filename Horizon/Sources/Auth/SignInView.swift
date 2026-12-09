@@ -1,5 +1,6 @@
 import SwiftUI
 import AppShellKit
+import BiometricAuth
 
 /// Horizon's sign-in — a thin themed wrapper over the shared
 /// `AppShellKit.AppShellAuthView` (native fields → keyboard text-replacement +
@@ -12,8 +13,9 @@ struct SignInView: View {
     @State private var password   = ""
     @State private var showSignUp = false
     @State private var resetSent  = false
-    /// The stored Face ID account; nil hides the button (no item, or no biometrics).
-    @State private var biometricEmail: String?
+
+    private var biometric: BiometricSignIn { authStore.biometric }
+    private var isBusy: Bool { authStore.isLoading || biometric.isBusy }
 
     private var config: AppShellAuthConfig {
         AppShellAuthConfig(
@@ -33,28 +35,25 @@ struct SignInView: View {
             config: config,
             email: $email,
             password: $password,
-            error: authStore.error,
-            isBusy: authStore.isLoading,
-            onSubmit: { Task { await authStore.signIn(email: email, password: password) } }
-        )
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 10) {
-                if let biometricEmail {
+            error: authStore.error ?? biometric.message,
+            isBusy: isBusy,
+            onSubmit: { Task { await authStore.signIn(email: email, password: password) } },
+            accessory: {
+                if biometric.canSignIn {
                     Button {
-                        Task {
-                            _ = await authStore.signInWithBiometrics()
-                            refreshBiometricReady()
-                        }
+                        Task { await authStore.signInWithBiometrics() }
                     } label: {
-                        Label("Sign in as \(biometricEmail) with \(BiometricAvailability.label)",
-                              systemImage: BiometricAvailability.kind == .touchID ? "touchid" : "faceid")
+                        Label(biometricTitle, systemImage: biometric.kind.symbol)
                     }
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .tint(Theme.Colors.brand)
-                    .disabled(authStore.isLoading)
+                    .disabled(isBusy)
                 }
-
+            }
+        )
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 10) {
                 if resetSent {
                     Label {
                         Text("Password reset email sent. Check your inbox.")
@@ -71,7 +70,7 @@ struct SignInView: View {
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .disabled(authStore.isLoading || email.isEmpty)
+                .disabled(isBusy || email.isEmpty)
 
                 Button("Create Account") { showSignUp = true }
                     .font(.callout)
@@ -84,34 +83,12 @@ struct SignInView: View {
         .sheet(isPresented: $showSignUp) {
             SignUpView()
         }
-        .onAppear { refreshBiometricReady() }
+        .onAppear { biometric.refresh() }
     }
 
-    private func refreshBiometricReady() {
-        biometricEmail = BiometricCredentialGate(store: KeychainBiometricCredentialStore(),
-                                                 biometricsAvailable: BiometricAvailability.isAvailable).buttonEmail
-    }
-}
-
-extension View {
-    /// "Use Face ID next time?" after a password sign-in (horizon#10). Attached to the root, not
-    /// SignInView, because SignInView is replaced the moment the session lands.
-    func biometricOfferAlert(_ authStore: AuthStore) -> some View {
-        // Captured here so the button acts on this credential, not on state read after the alert
-        // dismisses (the isPresented setter runs before the button action).
-        let offer = authStore.biometricOfferToPresent
-        return alert("Couldn't save",
-                     isPresented: Binding(get: { authStore.biometricSaveError != nil },
-                                          set: { if !$0 { authStore.biometricSaveError = nil } }),
-                     actions: { Button("OK", role: .cancel) {} },
-                     message: { Text(authStore.biometricSaveError ?? "") })
-        .alert("Use \(BiometricAvailability.label) next time?",
-               isPresented: Binding(get: { offer != nil },
-                                    set: { if !$0 { authStore.pendingBiometricOffer = nil } }),
-               actions: {
-                   Button("Use \(BiometricAvailability.label)") { if let offer { authStore.acceptBiometricOffer(offer) } }
-                   Button("Not Now", role: .cancel) { authStore.pendingBiometricOffer = nil }
-               },
-               message: { Text("Your email and password are kept in this device's Keychain, protected by \(BiometricAvailability.label).") })
+    /// The saved email can be unknown without a prompt ("").
+    private var biometricTitle: String {
+        guard let email = biometric.savedEmail, !email.isEmpty else { return "Sign in with \(biometric.kind.name)" }
+        return "Sign in as \(email) with \(biometric.kind.name)"
     }
 }

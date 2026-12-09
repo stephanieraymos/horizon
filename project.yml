@@ -45,6 +45,8 @@ packages:
     path: ../AppShellKit
   DuoKit:
     path: ../DuoKit
+  SupabaseSessionKit:
+    path: ../SupabaseSessionKit
 
 targets:
   Horizon:
@@ -83,6 +85,8 @@ targets:
         product: AppShellKit
       - package: DuoKit
         product: DuoKit
+      - package: SupabaseSessionKit
+        product: BiometricAuth
       # iOS only: a Catalyst app can't embed an iOS widget appex, and the Mac
       # export (ExportOptions-mac.plist) has a profile for the app alone.
       - target: HorizonWidget

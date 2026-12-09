@@ -1,4 +1,5 @@
 import SwiftUI
+import BiometricAuth
 import Observation
 
 /// Handles `horizon://trip/<uuid>` and `horizon://event/<uuid>` deep links
@@ -98,7 +99,13 @@ struct RootView: View {
                                      sessionUnavailable: authStore.storedSessionUnavailable) }
         .background { SpotlightPublisher(isShowingAccount: showsApp, authResolved: authResolved,
                                         sessionUnavailable: authStore.storedSessionUnavailable) }
-        .biometricOfferAlert(authStore)
+        .biometricSignInOffer(authStore.biometric, isAllowed: authStore.biometricOfferAllowed)
+        // A failed save of that offer happens signed in, where SignInView can't show it.
+        .onChange(of: authStore.biometric.message) { _, message in
+            guard authStore.isSignedIn, let message else { return }
+            ActionErrors.shared.report(message)
+            authStore.biometric.message = nil
+        }
         .onOpenURL { deepLink.handle($0) }
         // Present a deep-linked trip from any tab once it's loaded.
         .sheet(item: Binding(

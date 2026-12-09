@@ -341,6 +341,11 @@ differently, since focus is a fraction of the spare area, not a point.
 - **Face ID sign-in:** the keychain item is `.biometryCurrentSet` (a new enrolment
   invalidates it), it is KEPT on sign-out so Face ID can sign back in, and the feature is off
   on Mac.
+  The code is `BiometricAuth` from `../SupabaseSessionKit` (horizon#10); Horizon's keychain
+  settings are `AuthStore.biometricConfiguration` and changing one forces a re-enrolment.
+- **`webcredentials:stephanieraymos.com` needs the Associated Domains capability in the
+  provisioning profiles** (iOS and Mac). Signed device and Mac builds fail until they carry it;
+  simulator and unsigned builds don't show it.
 
 ## Phase 5 platform traps (horizon#3/#5/#6, 2026-12-08)
 

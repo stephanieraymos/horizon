@@ -88,9 +88,9 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 |---|---|---|---|
 | horizon#4 | closed, not planned (TestFlight only) | - | - |
 | horizon#2 | done, awaiting ship | a92d012, 65bab84 | live request counts |
-| horizon#9 | done except pushed screens inside a plan | 65bab84, aa079ee | any real fold |
+| horizon#9 | done except pushed screens inside a plan | 65bab84, aa079ee, fcf6c46 | any real fold |
 | horizon#10 | done, awaiting ship | a0667cb | needs Associated Domains profile (her step) |
 | horizon#15 | done, awaiting ship | 65bab84 | on-device typing |
 | horizon#16 | done, awaiting ship | cf112da | on-device offline launch |
-| horizon#17 | done, awaiting ship | 897d0bc, aa079ee | live model call, daily cap |
-| popcorn#40 | phases 1-3 pushed; phase 4 in progress; phase 5 needs her yes | bc5c127, 5540022, 43558db | live search/save/AI, camera scan |
+| horizon#17 | done, awaiting ship | 897d0bc, aa079ee, fcf6c46 (allowlisted family only) | live model call |
+| popcorn#40 | phases 1-4 pushed; phase 5 needs her yes | bc5c127, 5540022, 43558db, 81d8171 | live search/save/AI, camera scan |

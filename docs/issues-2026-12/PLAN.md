@@ -72,3 +72,8 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - [ ] Turn on "Read Quick Add on this device" and judge a few real notes. (horizon#5)
 - [ ] Siri, Shortcuts, Spotlight on the phone. (horizon#6)
 - iPhone Duo: fold/unfold with an editor open; trip page and toolbars in both apps; tabletop posture; map; VoiceOver.
+
+## Phase 7: ship (2026-12-09)
+- Popcorn 1.11.0: iOS build 1796774169 and Mac build 1796774527, both in internal testing.
+- Horizon 2.3.0: iOS build 1796804907 (processing VALID, IN_BETA_TESTING); Mac build 1796805202 uploaded, processing check pending.
+- First Horizon attempts failed at export ("No Accounts", App Group missing in the portal) until the App Group was registered and Xcode was signed in. Version bump reverted each time.

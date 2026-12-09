@@ -146,4 +146,31 @@ extension FamilyMember {
         self.createdAt = Date()
     }
 }
+
+extension DemoMode {
+    /// `-HorizonDemo -HorizonDraftReview`: opens the paste sheet on its AI review
+    /// screen with sample drafts (horizon#17), with no network and no writes.
+    static var showsDraftReview: Bool {
+        isActive && ProcessInfo.processInfo.arguments.contains("-HorizonDraftReview")
+    }
+
+    static func draftReviewStub(familyID: UUID, tripID: UUID, departs: Date?) -> ReservationDraftReview {
+        let day = departs.map(dateOnlyString(from:)) ?? "2027-03-22"
+        let back = departs.flatMap { Calendar.current.date(byAdding: .day, value: 7, to: $0) }
+            .map(dateOnlyString(from:)) ?? "2027-03-29"
+        var review = ReservationDraftReview(drafts: [
+            ReservationDraft(type: .flight, title: "UA 1158 SFO to OGG", confirmationNumber: "K7XQ2M",
+                             startDate: day, startTime: "08:05", endDate: day, endTime: "11:40",
+                             details: ["airline": "United", "flight_number": "UA 1158",
+                                       "depart_airport": "SFO", "arrive_airport": "OGG"]),
+            ReservationDraft(type: .lodging, title: "Kaanapali Beach Hotel", confirmationNumber: "88412907",
+                             startDate: day, endDate: back,
+                             address: "2525 Kaanapali Pkwy, Lahaina, HI 96761"),
+            ReservationDraft(type: .car, title: "Hertz", startDate: day, startTime: "12:30",
+                             details: ["company": "Hertz", "pickup": "OGG"]),
+        ], familyID: familyID, tripID: tripID)
+        review.items[0].isConfirmed = true
+        return review
+    }
+}
 #endif

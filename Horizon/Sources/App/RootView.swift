@@ -50,6 +50,10 @@ struct RootView: View {
     /// Whose rows the stores were loaded for. A different value at the next
     /// `.task(id:)` is a sign-out or an account switch (horizon#2).
     @State private var loadedFor: UUID?
+    #if DEBUG
+    /// `-HorizonDemo -HorizonDraftReview`: the AI review screen for a screenshot.
+    @State private var showsDraftReviewStub = DemoMode.showsDraftReview
+    #endif
 
     /// Debug-only: `-HorizonDemo` shows the app on sample data without signing in.
     private var showsApp: Bool {
@@ -100,6 +104,15 @@ struct RootView: View {
         #if DEBUG
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { PerfProbe.scheduleForegroundDump() }
+        }
+        .sheet(isPresented: $showsDraftReviewStub) {
+            if let trip = trips.trips.first {
+                PasteReservationSheet(familyID: trip.familyID, tripID: trip.id,
+                                      tripStart: trip.departDate, tripEnd: trip.returnDate,
+                                      onReview: { _ in }, onImportMany: { _ in [] },
+                                      debugStubReview: DemoMode.draftReviewStub(
+                                        familyID: trip.familyID, tripID: trip.id, departs: trip.departDate))
+            }
         }
         #endif
         .background { WidgetPublisher(isShowingAccount: showsApp, authResolved: authResolved,

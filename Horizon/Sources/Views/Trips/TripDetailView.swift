@@ -288,7 +288,8 @@ struct TripDetailView: View {
             }
         }
         .foldSafeSheet(isPresented: $showPasteReservation, aboveShell: editsAboveShell) {
-            PasteReservationSheet(familyID: current.familyID, tripID: current.id, onReview: { parsed in
+            PasteReservationSheet(familyID: current.familyID, tripID: current.id,
+                                  tripStart: current.departDate, tripEnd: current.returnDate, onReview: { parsed in
                 // Let the paste sheet finish dismissing before presenting the editor.
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 350_000_000)

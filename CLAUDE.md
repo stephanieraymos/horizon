@@ -373,7 +373,8 @@ differently, since focus is a fraction of the spare area, not a point.
   `emitLocalSessionAsInitialSession` off, an expired token whose refresh fails offline arrives as
   nil (a dead refresh token instead deletes the stored session and sends `signedOut`).
   `AuthEventRead.classify` → `AuthStore.storedSessionUnavailable`: publishers wait, intents throw
-  `.loadFailed` at once; the app itself shows SignInView until the SDK's foreground refresh lands.
+  `.loadFailed` at once; the app shows `OfflineSessionView` (`RootScreen.decide`, horizon#16),
+  which retries until the refresh lands.
   NextTrip/TripWeather deliberately answer on a locked phone; AddToTrip `.requiresAuthentication`.
 - **Intents validate the session like RootView** (`IntentStores.loadedTrips`): `.signedOut` only
   for no or a dead session; offline or a failed load is `.loadFailed`. `AddToTripIntent` requires

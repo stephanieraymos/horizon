@@ -67,6 +67,9 @@ final class AuthStore {
     /// (sign-out, or a different account signing in) — horizon#2.
     var userID: UUID? { session?.user.id }
 
+    /// A session was in the keychain when the app started. Only read until `authResolved`.
+    let hadStoredSessionAtLaunch = supabase.auth.currentSession != nil
+
     init() {
         biometric = BiometricSignIn(configuration: Self.biometricConfiguration)
         Task { await observeAuthState() }
@@ -123,6 +126,25 @@ final class AuthStore {
             self.error = error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// Tries the stored session again while `storedSessionUnavailable` (horizon#16). Success
+    /// shows the app; a refresh token the server rejects shows sign-in; anything else waits.
+    func retryStoredSession() async {
+        guard storedSessionUnavailable else { return }
+        do {
+            let restored = try await supabase.auth.session
+            guard storedSessionUnavailable else { return }   // signed out meanwhile
+            session = restored
+            storedSessionUnavailable = false
+        } catch {
+            guard storedSessionUnavailable else { return }
+            if Self.isDeadSessionResponse(error) {
+                await expireSession()
+            } else if supabase.auth.currentSession == nil {
+                storedSessionUnavailable = false
+            }
+        }
     }
 
     /// The stored Face ID credential is KEPT (horizon#10).
@@ -268,6 +290,21 @@ final class AuthStore {
             self.error = error.localizedDescription
             return false
         }
+    }
+}
+
+/// What the root shows. A stored session that cannot be refreshed yet is not "signed out",
+/// so it never gets the sign-in form (horizon#16).
+enum RootScreen: Equatable {
+    case app, restoring, offline, signIn
+
+    static func decide(signedIn: Bool, authResolved: Bool, storedSessionUnavailable: Bool,
+                       hadStoredSessionAtLaunch: Bool) -> RootScreen {
+        if signedIn { return .app }
+        if storedSessionUnavailable { return .offline }
+        // The launch read can spend a while retrying the refresh before it reports.
+        if !authResolved && hadStoredSessionAtLaunch { return .restoring }
+        return .signIn
     }
 }
 

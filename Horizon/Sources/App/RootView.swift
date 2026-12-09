@@ -68,12 +68,19 @@ struct RootView: View {
         return authStore.authResolved
     }
 
+    private var screen: RootScreen {
+        RootScreen.decide(signedIn: showsApp, authResolved: authStore.authResolved,
+                          storedSessionUnavailable: authStore.storedSessionUnavailable,
+                          hadStoredSessionAtLaunch: authStore.hadStoredSessionAtLaunch)
+    }
+
     var body: some View {
         Group {
-            if showsApp {
-                MainTabView()
-            } else {
-                SignInView()
+            switch screen {
+            case .app:       MainTabView()
+            case .restoring: ProgressView()
+            case .offline:   OfflineSessionView()
+            case .signIn:    SignInView()
             }
         }
         .task(id: authStore.userID) {

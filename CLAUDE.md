@@ -69,9 +69,17 @@ as `anchor + rate × weeks − used`; that overstates the balance near the cap.
   (CountdownDetailView `popIfDeleted`).
 - **`TripDetailView(trip:editsAboveShell: true)` only where the screen is pushed from a tab root** (Home,
   Countdowns, Events list); elsewhere its edit sheet stays local.
-- Still LOCAL (lost on a fold, known limitation): EventActions, PlacesView, trip sub-editors
-  (reservation, packing, expenses, documents), Memories, countdown time/note/reframe sheets,
-  CountdownsView's opened-trip sheet, Home "See all" pushes, unsaved text in the Notes tab's editor.
+- **Any other sheet goes through `foldSafeSheet(item:/isPresented:, aboveShell:)`** (MainTabView), which
+  hands it to the same root sheet (`ShellEditor.Kind.view`) where `aboveShell` is true, and is a local
+  sheet elsewhere. `aboveShell: nil` reads `\.opensSheetsAboveShell`, which `TripDetailView(editsAboveShell:
+  true)` sets for its sections and pushed lists (packing, purchases/expenses, documents) and every sheet
+  resets to false: a root sheet cannot present over a sheet, so never pass `true` from a view that can
+  itself be inside one. Anything presented from INSIDE the root sheet survives a fold on its own (Places,
+  opened from Plans, lives there). Home's "See all" is a push in `pushes[.home]` (`.allCountdowns`)
+  with its own pushes in `nestedPushes`; a sidebar tap calls `clearPushes(in:)`. Unsaved Notes-tab text
+  lives in `continuity.noteDraft` (cleared on Save, Cancel, or opening another note).
+- Still lost on a fold: screens PUSHED inside a plan (packing list, purchases) pop back to the plan,
+  though a sheet open over them survives. Unverified on a real Duo.
 - **Tabletop (`TabletopFold`) must keep every section of `standardLayout`**: plan above the fold,
   everything else scrolling below. Triggered only by a horizontal division band, so the book-fold
   Duo simulator never shows it; `TabletopFoldTests` cover the band maths.
@@ -175,7 +183,9 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   `pushModel` recorded the readback, `syncFromModel` then accepted that stale value as her
   own echo and reset the storage: the words typed straight after Return were lost
   (2026-12-08, measured on the iOS 27.0 simulator). Tests:
-  `testKeysTypedWhileTheBindingReadsAStaleSnapshotAreKept`.
+  `testKeysTypedWhileTheBindingReadsAStaleSnapshotAreKept`. Since horizon#15 (2026-12-09) the
+  focus claim itself is deferred out of the update pass (`FocusClaim.run`, bounded retries, always
+  clears the request) and `insertAfter` sets `focusRequest` in the same turn as Return.
 - **Rows detach on dismantle** (`dismantleUIView` / `dismantleNSView`): a deleted row's
   coordinator must not write late through its index binding into the block that moved up.
 - **Unsaved trip-note edits live in `TripsStore.notesDrafts`** (in memory, per trip,

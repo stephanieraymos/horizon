@@ -32,7 +32,7 @@ struct HorizonSidebarShell: View {
                         // `.id` remount). Only a TAP lands here; a fold does not.
                         if tab == .events { continuity.openTrip = nil }
                         // Same for a trip or countdown pushed from Home or Countdowns.
-                        continuity.pushes[tab] = nil
+                        continuity.clearPushes(in: tab)
                         selectedTab = id
                         showsSettings = false
                     }

@@ -180,5 +180,6 @@ struct RootView: View {
         ActionErrors.shared.clear()
         WidgetSync.clear()                 // the widget must not keep the old account's plans
         SpotlightIndex.clear()             // nor Spotlight its trips and places (horizon#6)
+        HorizonImageLoader.purgeForAccountChange() // nor the image caches its private photos (horizon#2)
     }
 }

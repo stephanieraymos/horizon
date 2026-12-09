@@ -367,7 +367,8 @@ struct TripMoneyView: View {
             }
         }
         .sheet(isPresented: $showConverter) { CurrencyConverterView() }
-        .sheet(item: $sheet) { active in
+        // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps the draft (horizon#9).
+        .foldSafeSheet(item: $sheet) { active in
             switch active {
             case .shop(let item):
                 PurchaseEditView(store: store, familyID: familyID, item: item,

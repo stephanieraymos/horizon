@@ -94,9 +94,17 @@ struct BlockDocumentEditor: View {
         return $blocks[i]
     }
 
+    /// Blocks edited by `RichTextEditor`, which take focus through `focusRequest`.
+    static func focusesByRequest(_ type: ContentBlockType) -> Bool {
+        switch type {
+        case .text, .heading, .todo, .bullet, .numbered, .code: return true
+        default: return false
+        }
+    }
+
     private func focusNew(_ block: ContentBlock) {
+        if Self.focusesByRequest(block.type) { focusRequest = block.id; return }
         switch block.type {
-        case .text, .heading, .todo, .bullet, .numbered, .code: focusRequest = block.id
         case .divider, .image: break
         default: focused = block.id
         }
@@ -105,9 +113,14 @@ struct BlockDocumentEditor: View {
     private func insertAfter(_ afterId: UUID, _ nb: ContentBlock, proxy: ScrollViewProxy) {
         if let i = blocks.firstIndex(where: { $0.id == afterId }) { blocks.insert(nb, at: i + 1) }
         else { blocks.append(nb) }
+        // Return: ask for the new block's focus in this same turn, so the next
+        // key goes to it rather than the block she just left (horizon#15). Its
+        // editor claims the focus once the row is in the window (`FocusClaim`).
+        let viaRequest = Self.focusesByRequest(nb.type)
+        if viaRequest { focusRequest = nb.id }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             withAnimation { proxy.scrollTo(nb.id, anchor: .center) }
-            focusNew(nb)
+            if !viaRequest { focusNew(nb) }
         }
     }
 

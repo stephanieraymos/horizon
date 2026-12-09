@@ -152,6 +152,13 @@ final class ShellContinuity {
     /// pushes it again on the new shell and an editor opened from it has its
     /// screen back underneath when it closes.
     var pushes: [HorizonTab: ShellPush] = [:]
+    /// One level deeper: the plan or countdown pushed from a screen that is
+    /// itself in `pushes` (Home's "See all" countdowns), so a fold rebuilds both.
+    var nestedPushes: [HorizonTab: ShellPush] = [:]
+    /// Unsaved edits in the Notes editor. The editor is a sheet at compact width
+    /// and a split detail at regular width, so a fold rebuilds it either way;
+    /// it restores from here and clears it on Save or Cancel.
+    var noteDraft: NoteDraft?
 
     /// Opens `kind` unless an editor is already up: a second request must not
     /// replace (and so discard) the draft on screen. Returns whether it opened.
@@ -181,12 +188,65 @@ final class ShellContinuity {
                     else if case .countdown? = self.pushes[tab] { self.pushes[tab] = nil }
                 })
     }
+
+    /// The plan pushed from the screen in `pushes[tab]` (`nestedPushes`).
+    func nestedTrip(in tab: HorizonTab) -> Binding<Trip?> {
+        Binding(get: { if case .trip(let t)? = self.nestedPushes[tab] { t } else { nil } },
+                set: { new in
+                    if let new { self.nestedPushes[tab] = .trip(new) }
+                    else if case .trip? = self.nestedPushes[tab] { self.nestedPushes[tab] = nil }
+                })
+    }
+
+    func nestedCountdown(in tab: HorizonTab) -> Binding<CountdownRoute?> {
+        Binding(get: { if case .countdown(let r)? = self.nestedPushes[tab] { r } else { nil } },
+                set: { new in
+                    if let new { self.nestedPushes[tab] = .countdown(new) }
+                    else if case .countdown? = self.nestedPushes[tab] { self.nestedPushes[tab] = nil }
+                })
+    }
+
+    /// Home's "See all" countdowns list is pushed. Popping it pops what it pushed.
+    func showsAllCountdowns(in tab: HorizonTab) -> Binding<Bool> {
+        Binding(get: { self.pushes[tab] == .allCountdowns },
+                set: { shown in
+                    if shown { self.pushes[tab] = .allCountdowns; self.nestedPushes[tab] = nil }
+                    else if self.pushes[tab] == .allCountdowns { self.clearPushes(in: tab) }
+                })
+    }
+
+    /// A tap on a tab in the sidebar opens it at its root.
+    func clearPushes(in tab: HorizonTab) {
+        pushes[tab] = nil
+        nestedPushes[tab] = nil
+    }
+
+    /// Opens `note` in the Notes editor (nil closes it). A different note, or
+    /// closing, drops the previous note's unsaved draft, as the editor always has.
+    func setOpenNote(_ note: TravelNote?) {
+        if note?.id != openNote?.id { noteDraft = nil }
+        openNote = note
+    }
+
+    /// The saved draft for `noteID`, if the open draft is that note's.
+    func noteDraft(for noteID: UUID) -> NoteDraft? {
+        noteDraft?.note.id == noteID ? noteDraft : nil
+    }
+}
+
+/// A Notes editor's unsaved state (see `ShellContinuity.noteDraft`).
+struct NoteDraft {
+    var note: TravelNote
+    var blocks: [ContentBlock]
+    var tagsText: String
 }
 
 /// What a tab root has pushed (see `ShellContinuity.pushes`).
 enum ShellPush: Hashable {
     case trip(Trip)
     case countdown(CountdownRoute)
+    /// Home's "See all" countdowns list.
+    case allCountdowns
 }
 
 /// One editor request for `ShellContinuity.editor`. Its id is minted once per
@@ -198,6 +258,8 @@ struct ShellEditor: Identifiable {
         case newTrip((UUID) -> Trip)
         case editTrip(Trip)
         case event(existing: FamilyEvent?, prefillTitle: String? = nil, prefillDate: Date? = nil)
+        /// Any other sheet a tab would have shown locally (`foldSafeSheet`).
+        case view(() -> AnyView)
     }
     let id = UUID()
     let kind: Kind
@@ -209,18 +271,24 @@ struct ShellEditorView: View {
     @Environment(FamilyStore.self) private var family
 
     var body: some View {
-        switch editor.kind {
-        case .newTrip(let make):
-            if let familyID = family.familyID {
-                TripEditView(trip: make(familyID))
-            } else {
-                Text("Loading your family…").padding()
+        Group {
+            switch editor.kind {
+            case .newTrip(let make):
+                if let familyID = family.familyID {
+                    TripEditView(trip: make(familyID))
+                } else {
+                    Text("Loading your family…").padding()
+                }
+            case .editTrip(let trip):
+                TripEditView(trip: trip)
+            case .event(let existing, let title, let date):
+                EventEditView(existing: existing, prefillTitle: title, prefillDate: date)
+            case .view(let make):
+                make()
             }
-        case .editTrip(let trip):
-            TripEditView(trip: trip)
-        case .event(let existing, let title, let date):
-            EventEditView(existing: existing, prefillTitle: title, prefillDate: date)
         }
+        // Already in a sheet: anything this opens must stay a local sheet.
+        .environment(\.opensSheetsAboveShell, false)
     }
 }
 
@@ -253,6 +321,66 @@ private struct EditorAboveShell<Item>: ViewModifier {
             item = nil
             continuity.present(make(value))
         }
+    }
+}
+
+extension EnvironmentValues {
+    /// True where a `foldSafeSheet(aboveShell: nil)` may hand its sheet to
+    /// `MainTabView`: set by a screen that is never inside a sheet (a plan pushed
+    /// from a tab root), and reset to false inside every sheet, since a root
+    /// sheet cannot present over another sheet.
+    @Entry var opensSheetsAboveShell = false
+}
+
+extension View {
+    /// A `.sheet(item:)` that survives a fold (horizon#9). Where `aboveShell` is
+    /// true (nil: read `opensSheetsAboveShell`) and the view is inside
+    /// `MainTabView`, the item is cleared and the sheet is shown by the root
+    /// editor sheet above both shells, so its `@State` draft outlives the shell
+    /// swap. Elsewhere it is an ordinary local sheet. Only where the view is never
+    /// itself inside a sheet.
+    func foldSafeSheet<Item: Identifiable, Sheet: View>(
+        item: Binding<Item?>, aboveShell: Bool? = nil,
+        @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
+        modifier(FoldSafeSheet(item: item, aboveShell: aboveShell, sheet: content))
+    }
+
+    func foldSafeSheet<Sheet: View>(
+        isPresented: Binding<Bool>, aboveShell: Bool? = nil,
+        @ViewBuilder content: @escaping () -> Sheet) -> some View {
+        foldSafeSheet(item: Binding<SheetFlag?>(
+            get: { isPresented.wrappedValue ? SheetFlag() : nil },
+            set: { isPresented.wrappedValue = $0 != nil }),
+                      aboveShell: aboveShell, content: { _ in content() })
+    }
+}
+
+/// The single item an `isPresented` fold-safe sheet stands for.
+struct SheetFlag: Identifiable {
+    var id: Int { 0 }
+}
+
+private struct FoldSafeSheet<Item: Identifiable, Sheet: View>: ViewModifier {
+    @Binding var item: Item?
+    let aboveShell: Bool?
+    let sheet: (Item) -> Sheet
+    @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
+    @Environment(\.opensSheetsAboveShell) private var inherited
+
+    private var root: ShellContinuity? { (aboveShell ?? inherited) ? continuity : nil }
+
+    func body(content: Content) -> some View {
+        let routed = root != nil
+        content
+            .sheet(item: Binding(get: { routed ? nil : item }, set: { item = $0 })) {
+                sheet($0).environment(\.opensSheetsAboveShell, false)
+            }
+            .onChange(of: item?.id) { _, id in
+                guard id != nil, let root, let value = item else { return }
+                item = nil
+                let make = sheet
+                root.present(.view { AnyView(make(value)) })
+            }
     }
 }
 

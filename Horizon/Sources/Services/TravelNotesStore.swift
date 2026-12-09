@@ -63,7 +63,9 @@ final class TravelNotesStore {
 
     func delete(_ note: TravelNote) async {
         do {
-            try await supabase.from("fam_travel_notes").delete().eq("id", value: note.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_travel_notes").delete()
+                .eq("id", value: note.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             notes.removeAll { $0.id == note.id }
         } catch {

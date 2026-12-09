@@ -289,18 +289,19 @@ struct PackingListView: View {
                 } label: { Image(systemName: "ellipsis.circle") }
             }
         }
-        .sheet(item: $addContext) { ctx in
+        // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps the draft (horizon#9).
+        .foldSafeSheet(item: $addContext) { ctx in
             PackingItemEditView(store: store, existing: nil, travelers: travelerMembers,
                                 defaultPerson: ctx.person, defaultCategory: ctx.category)
         }
-        .sheet(item: $editingItem) { item in
+        .foldSafeSheet(item: $editingItem) { item in
             PackingItemEditView(store: store, existing: item, travelers: travelerMembers,
                                 defaultPerson: nil, defaultCategory: nil)
         }
-        .sheet(isPresented: $showApplyTemplate) {
+        .foldSafeSheet(isPresented: $showApplyTemplate) {
             ApplyTemplateSheet(store: store, travelerNames: trip.travelers ?? [])
         }
-        .sheet(isPresented: $showSaveTemplate) {
+        .foldSafeSheet(isPresented: $showSaveTemplate) {
             SaveAsTemplateSheet(packing: store.packing)
         }
         .sheet(isPresented: $showManageCategories) { ManageCategoriesView(store: store) }

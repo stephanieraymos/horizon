@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Horizon
 
 /// horizon#9: an editor opened inside a tab is held by `ShellContinuity` and
@@ -72,5 +73,64 @@ final class ShellContinuityTests: XCTestCase {
         continuity.editor = nil
         continuity.editorDidDismiss()
         XCTAssertEqual(continuity.editorDismissals, 1)
+    }
+
+    // MARK: horizon#9 remaining surfaces
+
+    func testAnyLocalSheetCanBeHeldAboveTheShellButNotOverAnOpenEditor() {
+        let continuity = ShellContinuity()
+        XCTAssertTrue(continuity.present(.view { AnyView(Text("Packing item")) }))
+        guard case .view? = continuity.editor?.kind else { return XCTFail("the sheet should be held") }
+        let first = continuity.editor?.id
+        XCTAssertFalse(continuity.present(.view { AnyView(Text("Second")) }))
+        XCTAssertEqual(continuity.editor?.id, first)
+    }
+
+    func testSeeAllKeepsItsOwnPushAndPoppingItPopsWhatItOpened() {
+        let continuity = ShellContinuity()
+        continuity.showsAllCountdowns(in: .home).wrappedValue = true
+        XCTAssertEqual(continuity.pushes[.home], .allCountdowns)
+        let trip = Trip(familyID: UUID(), name: "Maui")
+        continuity.nestedTrip(in: .home).wrappedValue = trip
+        XCTAssertEqual(continuity.nestedTrip(in: .home).wrappedValue?.id, trip.id)
+        XCTAssertNil(continuity.pushedTrip(in: .home).wrappedValue, "the nested push is not Home's own")
+        XCTAssertTrue(continuity.showsAllCountdowns(in: .home).wrappedValue)
+
+        continuity.nestedTrip(in: .home).wrappedValue = nil // back from the plan
+        XCTAssertNil(continuity.nestedPushes[.home])
+        XCTAssertEqual(continuity.pushes[.home], .allCountdowns)
+
+        continuity.nestedTrip(in: .home).wrappedValue = trip
+        continuity.showsAllCountdowns(in: .home).wrappedValue = false // back from See all
+        XCTAssertNil(continuity.pushes[.home])
+        XCTAssertNil(continuity.nestedPushes[.home])
+    }
+
+    func testASidebarTapClearsBothLevels() {
+        let continuity = ShellContinuity()
+        continuity.showsAllCountdowns(in: .home).wrappedValue = true
+        continuity.nestedTrip(in: .home).wrappedValue = Trip(familyID: UUID(), name: "Maui")
+        continuity.clearPushes(in: .home)
+        XCTAssertNil(continuity.pushes[.home])
+        XCTAssertNil(continuity.nestedPushes[.home])
+    }
+
+    func testANoteDraftIsRestoredOnlyForItsNoteAndDroppedWhenAnotherOpens() {
+        let continuity = ShellContinuity()
+        let familyID = UUID()
+        let note = TravelNote(familyID: familyID)
+        continuity.setOpenNote(note)
+        var edited = note
+        edited.title = "Never stop in San Fernando"
+        continuity.noteDraft = NoteDraft(note: edited, blocks: [], tagsText: "roadtrip")
+
+        XCTAssertEqual(continuity.noteDraft(for: note.id)?.note.title, "Never stop in San Fernando")
+        XCTAssertNil(continuity.noteDraft(for: UUID()))
+
+        continuity.setOpenNote(note) // the same note again (a fold rebuilding the editor)
+        XCTAssertNotNil(continuity.noteDraft(for: note.id))
+
+        continuity.setOpenNote(TravelNote(familyID: familyID))
+        XCTAssertNil(continuity.noteDraft, "another note's editor starts clean")
     }
 }

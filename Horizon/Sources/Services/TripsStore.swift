@@ -201,7 +201,9 @@ final class TripsStore {
 
     func deletePackingCategory(_ category: PackingCategoryItem) async {
         do {
-            try await supabase.from("fam_packing_categories").delete().eq("id", value: category.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_packing_categories").delete()
+                .eq("id", value: category.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             packingCategories.removeAll { $0.id == category.id }
         } catch { failed("delete the category", error) }
@@ -282,7 +284,9 @@ final class TripsStore {
     /// text (the store just stops appearing as a saved option).
     func deleteShoppingStore(_ store: ShoppingStore) async {
         do {
-            try await supabase.from("fam_shopping_stores").delete().eq("id", value: store.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_shopping_stores").delete()
+                .eq("id", value: store.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             shoppingStores.removeAll { $0.id == store.id }
         } catch { failed("delete the store", error) }
@@ -701,7 +705,9 @@ final class TripsStore {
     @discardableResult
     func deleteDestination(_ destination: Destination) async -> Bool {
         do {
-            try await supabase.from("fam_destinations").delete().eq("id", value: destination.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_destinations").delete()
+                .eq("id", value: destination.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             destinations.removeAll { $0.id == destination.id }
             return true

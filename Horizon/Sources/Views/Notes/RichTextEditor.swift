@@ -80,6 +80,30 @@ struct RichTextEditor: View {
     }
 }
 
+/// How a block takes the focus it was asked for (horizon#15). Runs outside the
+/// update pass, one main-queue turn per attempt: a block inserted by Return may
+/// not be in the window on the first turn. The request is cleared once focus
+/// takes or the attempts run out, never left set, so it cannot steal focus back
+/// on a later keystroke (RichBlocks 3fcb9d7).
+@MainActor
+enum FocusClaim {
+    static let attempts = 8
+
+    static func run(attemptsLeft: Int,
+                    isRequested: @escaping () -> Bool,
+                    claim: @escaping () -> Void,
+                    hasFocus: @escaping () -> Bool,
+                    clear: @escaping () -> Void) {
+        guard isRequested() else { return }        // focus moved on meanwhile
+        claim()
+        if hasFocus() || attemptsLeft <= 1 { clear(); return }
+        DispatchQueue.main.async {
+            run(attemptsLeft: attemptsLeft - 1, isRequested: isRequested,
+                claim: claim, hasFocus: hasFocus, clear: clear)
+        }
+    }
+}
+
 #if os(iOS)
 private struct _RichTextEditor: UIViewRepresentable {
     @Binding var runs: [RichRun]
@@ -145,9 +169,18 @@ private struct _RichTextEditor: UIViewRepresentable {
         }
         context.coordinator.refreshPlaceholder(placeholder)
         // Programmatic focus only — never resign here (that closed the keyboard).
+        // Claimed AFTER the update pass, never inside it (horizon#15): becoming
+        // first responder here resigned the old block mid-update, and UIKit
+        // flushed the keys typed after Return into it.
         if focusRequest == blockID {
-            if !tv.isFirstResponder { tv.becomeFirstResponder() }
-            DispatchQueue.main.async { focusRequest = nil }
+            let request = $focusRequest, id = blockID
+            DispatchQueue.main.async {
+                FocusClaim.run(attemptsLeft: FocusClaim.attempts,
+                               isRequested: { request.wrappedValue == id },
+                               claim: { if tv.window != nil, !tv.isFirstResponder { tv.becomeFirstResponder() } },
+                               hasFocus: { tv.isFirstResponder },
+                               clear: { if request.wrappedValue == id { request.wrappedValue = nil } })
+            }
         }
     }
 }
@@ -203,9 +236,16 @@ private struct _RichTextEditor: NSViewRepresentable {
             context.coordinator.syncFromModel(runs)
         }
         tv.invalidateIntrinsicContentSize()
+        // Claimed after the update pass, as on iOS (horizon#15).
         if focusRequest == blockID {
-            if tv.window?.firstResponder !== tv { tv.window?.makeFirstResponder(tv) }
-            DispatchQueue.main.async { focusRequest = nil }
+            let request = $focusRequest, id = blockID
+            DispatchQueue.main.async {
+                FocusClaim.run(attemptsLeft: FocusClaim.attempts,
+                               isRequested: { request.wrappedValue == id },
+                               claim: { if tv.window?.firstResponder !== tv { tv.window?.makeFirstResponder(tv) } },
+                               hasFocus: { tv.window?.firstResponder === tv },
+                               clear: { if request.wrappedValue == id { request.wrappedValue = nil } })
+            }
         }
     }
 }

@@ -141,6 +141,9 @@ struct HomeView: View {
         .navigationDestination(item: openCountdown) { route in
             CountdownDetailView(event: route.event, isFromPeople: route.isFromPeople)
         }
+        .navigationDestination(isPresented: continuity.showsAllCountdowns(in: .home)) {
+            CountdownsView(pushKey: .home, nested: true)
+        }
         .task {
             await trips.refreshIfStale()
             if dates.dates.isEmpty { await dates.load() }
@@ -310,9 +313,12 @@ struct HomeView: View {
                 Label("Coming up", systemImage: "hourglass")
                     .font(.headline).foregroundStyle(Theme.Colors.brand)
                 Spacer()
-                NavigationLink { CountdownsView() } label: {
+                // A push held in `ShellContinuity`, not a NavigationLink, so a fold
+                // pushes the list (and whatever it opened) again (horizon#9).
+                Button { continuity.showsAllCountdowns(in: .home).wrappedValue = true } label: {
                     Text("See all").font(.subheadline.weight(.medium))
                 }
+                .buttonStyle(.borderless)
             }
             ForEach(comingUp) { item in
                 Button { open(item) } label: { CountdownRow(item: item, showsChevron: true) }

@@ -192,7 +192,9 @@ final class FamilyStore {
 
     func deleteRelationship(_ id: UUID) async {
         do {
-            try await supabase.from("people_relationships").delete().eq("id", value: id).execute()
+            let rows: [WrittenRow] = try await supabase.from("people_relationships").delete()
+                .eq("id", value: id).select("id").execute().value
+            try WrittenRows.require(rows)
             relationships.removeAll { $0.id == id }
         } catch { ActionErrors.shared.report("remove the relationship", error) }
     }

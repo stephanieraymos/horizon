@@ -129,7 +129,63 @@ final class ReturnRaceTests: XCTestCase {
         XCTAssertEqual(newTV.selectedRange, NSRange(location: 3, length: 0))
     }
 
+    /// horizon#15: keys go to whatever is first responder. Within a couple of
+    /// main-queue turns of Return (well inside one frame, before her next key),
+    /// that must be the NEW block, so what she types next lands there.
+    func testFocusMovesToTheNewBlockRightAfterReturn() throws {
+        let box = BindingBox()
+        let window = try show(StateHost(blocks: Self.seed(), box: box))
+        defer { window.isHidden = true }
+        let read = { box.binding?.wrappedValue ?? [] }
+        let tv = try XCTUnwrap(textView("Ask about the club level soon", in: window))
+        tv.becomeFirstResponder()
+        settle(window)
+        tv.selectedRange = NSRange(location: 18, length: 0)   // after "the club"
+        tv.insertText("\n")
+        // No 0.3 s settle: a few short turns, the gap between two fast keys.
+        for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.002)) }
+        let responder = try XCTUnwrap(firstResponderTextView(in: window), "no text view has focus")
+        XCTAssertFalse(responder === tv, "focus is still in the block she pressed Return in")
+        for key in ["d", "l", "e"] {
+            (firstResponderTextView(in: window) ?? responder).insertText(key)
+            RunLoop.main.run(until: Date())
+        }
+        settle(window)
+        let blocks = read()
+        XCTAssertEqual(blocks.map { $0.text ?? "" }, ["Ask about the club", "dle level soon"],
+                       "blocks: \(blocks.map { $0.text ?? "" })")
+        for b in blocks { XCTAssertEqual(b.text ?? "", (b.runs ?? []).plainText) }
+    }
+
+    func testAFocusClaimStopsOnceFocusTakesAndAlwaysClears() {
+        var claims = 0, cleared = 0, focused = false
+        FocusClaim.run(attemptsLeft: 8, isRequested: { true },
+                       claim: { claims += 1; if claims == 3 { focused = true } },
+                       hasFocus: { focused }, clear: { cleared += 1 })
+        for _ in 0..<12 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        XCTAssertEqual(claims, 3)
+        XCTAssertEqual(cleared, 1)
+
+        claims = 0; cleared = 0
+        FocusClaim.run(attemptsLeft: 4, isRequested: { true }, claim: { claims += 1 },
+                       hasFocus: { false }, clear: { cleared += 1 })
+        for _ in 0..<12 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+        XCTAssertEqual(claims, 4, "bounded: never latches")
+        XCTAssertEqual(cleared, 1)
+
+        claims = 0; cleared = 0
+        FocusClaim.run(attemptsLeft: 8, isRequested: { false }, claim: { claims += 1 },
+                       hasFocus: { false }, clear: { cleared += 1 })
+        XCTAssertEqual(claims, 0, "a request that moved on is left alone")
+        XCTAssertEqual(cleared, 0)
+    }
+
     // MARK: - Hosting
+
+    private func firstResponderTextView(in view: UIView) -> UITextView? {
+        if let tv = view as? UITextView, tv.isFirstResponder { return tv }
+        return view.subviews.lazy.compactMap { self.firstResponderTextView(in: $0) }.first
+    }
 
     private func show(_ view: some View) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

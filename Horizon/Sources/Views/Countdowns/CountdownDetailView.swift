@@ -176,7 +176,8 @@ struct CountdownDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $editingTime) {
+        // Time, photo and note sheets open above the shell: a fold keeps them (horizon#9).
+        .foldSafeSheet(isPresented: $editingTime, aboveShell: true) {
             TimeOfDaySheet(title: "Time", current: current.eventTime) { t in
                 let id = current.id
                 if await events.saveTime(eventID: id, time: t) { return true }
@@ -184,7 +185,7 @@ struct CountdownDetailView: View {
                 return false
             }
         }
-        .sheet(isPresented: $showReframe) {
+        .foldSafeSheet(isPresented: $showReframe, aboveShell: true) {
             let id = current.id
             CoverCropView(cover: current.coverPhotoURL,
                           focus: UnitPoint(x: current.coverFocusX, y: current.coverFocusY),
@@ -192,7 +193,7 @@ struct CountdownDetailView: View {
                 await events.saveCoverFocus(eventID: id, x: f.x, y: f.y)
             }
         }
-        .sheet(isPresented: $editingNote) {
+        .foldSafeSheet(isPresented: $editingNote, aboveShell: true) {
             CountdownNoteSheet(title: "Note", current: current.description) { n in
                 let id = current.id
                 if await events.saveNote(eventID: id, note: n) { return true }
@@ -205,10 +206,11 @@ struct CountdownDetailView: View {
         // reports its close through `editorDismissals`.
         .sheet(item: $editingCountdown, onDismiss: popIfDeleted) { EventEditView(existing: $0) }
         .onChange(of: continuity?.editorDismissals) { _, _ in popIfDeleted() }
-        .sheet(item: $openedTrip) { trip in
+        .foldSafeSheet(item: $openedTrip, aboveShell: true) { trip in
             NavigationStack { TripDetailView(trip: trip) }
         }
-        .eventActions(event: $planFrom, allowLinkEdit: false, onOpenTrip: { openedTrip = $0 })
+        .eventActions(event: $planFrom, allowLinkEdit: false, sheetsAboveShell: true,
+                      onOpenTrip: { openedTrip = $0 })
         .confirmationDialog("Delete “\(current.title)”?", isPresented: $confirmDelete,
                             titleVisibility: .visible) {
             Button("Delete countdown", role: .destructive) {

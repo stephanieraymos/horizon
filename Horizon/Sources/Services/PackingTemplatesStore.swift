@@ -92,8 +92,10 @@ final class PackingTemplatesStore {
         guard !trimmed.isEmpty else { return }
         struct P: Encodable { let name: String; let icon: String; let updated_at: Date }
         do {
-            try await supabase.from("fam_packing_templates")
-                .update(P(name: trimmed, icon: icon, updated_at: Date())).eq("id", value: template.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_packing_templates")
+                .update(P(name: trimmed, icon: icon, updated_at: Date())).eq("id", value: template.id)
+                .select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             if let i = templates.firstIndex(where: { $0.id == template.id }) {
                 templates[i].name = trimmed; templates[i].icon = icon
@@ -104,7 +106,9 @@ final class PackingTemplatesStore {
 
     func deleteTemplate(_ template: PackingTemplate) async {
         do {
-            try await supabase.from("fam_packing_templates").delete().eq("id", value: template.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_packing_templates").delete()
+                .eq("id", value: template.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             templates.removeAll { $0.id == template.id }
             itemsByTemplate.removeValue(forKey: template.id)
@@ -130,7 +134,9 @@ final class PackingTemplatesStore {
 
     func deleteItem(_ item: PackingTemplateItem) async {
         do {
-            try await supabase.from("fam_packing_template_items").delete().eq("id", value: item.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_packing_template_items").delete()
+                .eq("id", value: item.id).select("id").execute().value
+            try WrittenRows.require(rows)
             flight.noteWrite()
             itemsByTemplate[item.templateID]?.removeAll { $0.id == item.id }
         } catch { self.error = error.localizedDescription; ActionErrors.shared.report("delete the item", error) }
@@ -161,8 +167,9 @@ final class PackingTemplatesStore {
             self.error = error.localizedDescription
             ActionErrors.shared.report("save the template", error)
             // Don't leave an empty template behind: her retry would make a second one.
-            if (try? await supabase.from("fam_packing_templates").delete()
-                .eq("id", value: template.id).execute()) != nil {
+            let removed: [WrittenRow]? = try? await supabase.from("fam_packing_templates").delete()
+                .eq("id", value: template.id).select("id").execute().value
+            if let removed, !removed.isEmpty {
                 flight.noteWrite()
                 templates.removeAll { $0.id == template.id }
                 itemsByTemplate.removeValue(forKey: template.id)

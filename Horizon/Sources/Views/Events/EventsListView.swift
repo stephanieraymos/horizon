@@ -145,7 +145,8 @@ startTime: trip.startTime,
         }
         // Above the shell so a fold keeps the new plan's draft (horizon#9).
         .editorAboveShell($newKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
-        .sheet(item: $manageSheet) { s in
+        // Above the shell: Places (and a new place's draft) survive a fold (horizon#9).
+        .foldSafeSheet(item: $manageSheet, aboveShell: true) { s in
             NavigationStack {
                 switch s {
                 case .destinations: DestinationsView()

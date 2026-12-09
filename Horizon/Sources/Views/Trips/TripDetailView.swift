@@ -229,6 +229,14 @@ struct TripDetailView: View {
             }
         }
         .task { await detail.load() }
+        // An editor shown above the shell may have saved through the store of the
+        // screen a fold replaced; reload so this one shows it.
+        .onChange(of: continuity?.editorDismissals) { _, _ in
+            guard editsAboveShell else { return }
+            Task { await detail.load(joining: false) }
+        }
+        // Sections and pushed lists (packing, purchases, documents) follow suit.
+        .environment(\.opensSheetsAboveShell, editsAboveShell)
         // Who may write expenses/splits (horizon#7) — the store needs it for saves.
         .onChange(of: family.currentMember, initial: true) { _, member in
             detail.currentMember = member
@@ -238,24 +246,26 @@ struct TripDetailView: View {
             await travelerProfiles.refreshIfStale()
         }
         .sheet(isPresented: $showEdit) { TripEditView(trip: current) }
-        .sheet(isPresented: $showCapture) {
+        // Pushed from a tab root, every editor below opens above the shell, so a
+        // fold keeps it and its draft (horizon#9); in a sheet they stay local.
+        .foldSafeSheet(isPresented: $showCapture, aboveShell: editsAboveShell) {
             QuickCaptureView(store: detail, trip: current, familyID: current.familyID)
         }
-        .sheet(item: $editingReservation) { res in
+        .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell) { res in
             ReservationEditView(reservation: res).environment(detail)
         }
-        .sheet(item: $editingActivity) { ctx in
+        .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell) { ctx in
             ItineraryActivityEditView(store: detail, activity: ctx.activity,
                                       fromDayID: ctx.fromDayID, initialDate: ctx.date)
                 .environment(detail)
         }
-        .sheet(isPresented: $showMemories) {
+        .foldSafeSheet(isPresented: $showMemories, aboveShell: editsAboveShell) {
             MemoriesView(store: detail, tripName: current.name)
         }
-        .sheet(isPresented: $showMoodBoard) {
+        .foldSafeSheet(isPresented: $showMoodBoard, aboveShell: editsAboveShell) {
             TripMoodBoardView(tripID: current.id, familyID: current.familyID, tripName: current.name)
         }
-        .sheet(isPresented: $showCoverCrop) {
+        .foldSafeSheet(isPresented: $showCoverCrop, aboveShell: editsAboveShell) {
             let id = current.id
             CoverCropView(cover: current.coverPhotoURL,
                           focus: UnitPoint(x: current.coverFocusX, y: current.coverFocusY),
@@ -263,7 +273,7 @@ struct TripDetailView: View {
                 await trips.saveCoverFocus(tripID: id, x: f.x, y: f.y)
             }
         }
-        .sheet(isPresented: $editingStartTime) {
+        .foldSafeSheet(isPresented: $editingStartTime, aboveShell: editsAboveShell) {
             TimeOfDaySheet(title: "Start time", current: current.startTime) { t in
                 let plan = current
                 guard await trips.saveStartTime(tripID: plan.id, time: t) else {
@@ -277,7 +287,7 @@ struct TripDetailView: View {
                 return true
             }
         }
-        .sheet(isPresented: $showPasteReservation) {
+        .foldSafeSheet(isPresented: $showPasteReservation, aboveShell: editsAboveShell) {
             PasteReservationSheet(familyID: current.familyID, tripID: current.id, onReview: { parsed in
                 // Let the paste sheet finish dismissing before presenting the editor.
                 Task { @MainActor in

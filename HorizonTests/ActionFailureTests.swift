@@ -143,7 +143,7 @@ final class ActionFailureTests: XCTestCase {
             let path = request.url?.path ?? ""
             if request.httpMethod == "DELETE" {
                 deletes.withLock { $0 += 1 }
-                return (200, "[]")
+                return (200, #"[{"id":"\#(id.uuidString)"}]"#)
             }
             if path.hasSuffix("fam_packing_templates") { return (201, template) }
             return (403, Self.refusal)
@@ -156,6 +156,40 @@ final class ActionFailureTests: XCTestCase {
         XCTAssertEqual(deletes.withLock { $0 }, 1)
         XCTAssertTrue(store.templates.isEmpty)
         assertReported("save the template")
+    }
+
+    /// horizon#2: a delete RLS filters out (2xx, zero rows) deleted nothing, so it
+    /// is reported and the row stays on screen.
+    func testAFilteredOutDeleteIsReportedAndKeepsTheRow() async {
+        let store = TravelNotesStore()
+        let note = TravelNote(familyID: family, title: "Tips")
+        store.notes = [note]
+        answerNoRows()
+        await store.delete(note)
+        assertReported("delete the note")
+        XCTAssertEqual(store.notes.map(\.id), [note.id])
+
+        RequestStub.handler = { _ in (200, #"[{"id":"\#(note.id.uuidString)"}]"#) }
+        await store.delete(note)
+        XCTAssertTrue(store.notes.isEmpty, "a delete that returns its row succeeded")
+        XCTAssertTrue(shown.isEmpty)
+    }
+
+    /// horizon#2: a cleanup delete RLS refuses (2xx, zero rows) did not remove the
+    /// template, so the list must keep showing it.
+    func testARefusedCleanupKeepsTheTemplateListed() async {
+        let id = UUID()
+        let template = #"{"id":"\#(id.uuidString)","family_id":"\#(family.uuidString)","name":"Beach","icon":"bag"}"#
+        RequestStub.handler = { request in
+            if request.httpMethod == "DELETE" { return (200, "[]") }
+            if (request.url?.path ?? "").hasSuffix("fam_packing_templates") { return (201, template) }
+            return (403, Self.refusal)
+        }
+        let store = PackingTemplatesStore()
+        _ = await store.createTemplate(
+            fromPacking: [PackingItem(tripID: trip, memberID: nil, item: "Socks")],
+            familyID: family, name: "Beach", icon: "bag", createdBy: nil)
+        XCTAssertEqual(store.templates.map(\.id), [id])
     }
 
     func testPhotosThatDoNotUploadAreHandedBack() async {

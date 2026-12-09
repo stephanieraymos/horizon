@@ -233,7 +233,9 @@ final class TripDetailStore {
 
     func deleteLink(_ link: EventLink) async {
         do {
-            try await supabase.from("tm_links").delete().eq("id", value: link.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("tm_links").delete()
+                .eq("id", value: link.id).select("id").execute().value
+            try WrittenRows.require(rows)
             noteWrite()
             links.removeAll { $0.id == link.id }
         } catch { failed("delete the link", error) }
@@ -264,7 +266,9 @@ final class TripDetailStore {
 
     func unlinkPlace(_ tripPlace: TripPlace) async {
         do {
-            try await supabase.from("fam_trip_places").delete().eq("id", value: tripPlace.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_places").delete()
+                .eq("id", value: tripPlace.id).select("id").execute().value
+            try WrittenRows.require(rows)
             noteWrite()
             tripPlaces.removeAll { $0.id == tripPlace.id }
         } catch { failed("remove the place", error) }
@@ -300,8 +304,9 @@ final class TripDetailStore {
         noteWrite()
         if let i = todos.firstIndex(where: { $0.id == todo.id }) { todos[i] = updated }
         do {
-            try await supabase.from("fam_trip_todos")
-                .update(["done": updated.done]).eq("id", value: todo.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_todos")
+                .update(["done": updated.done]).eq("id", value: todo.id).select("id").execute().value
+            try WrittenRows.require(rows)
         } catch {
             // The optimistic flip did not save: put it back unless something newer replaced it.
             if let i = todos.firstIndex(where: { $0.id == todo.id }), todos[i] == updated { todos[i] = todo }
@@ -311,7 +316,9 @@ final class TripDetailStore {
 
     func deleteTodo(_ todo: TripTodo) async {
         do {
-            try await supabase.from("fam_trip_todos").delete().eq("id", value: todo.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_todos").delete()
+                .eq("id", value: todo.id).select("id").execute().value
+            try WrittenRows.require(rows)
             noteWrite()
             todos.removeAll { $0.id == todo.id }
         } catch { failed("delete the to-do", error) }
@@ -450,7 +457,9 @@ final class TripDetailStore {
 
     func deleteReservation(_ r: Reservation) async {
         do {
-            try await supabase.from("fam_reservations").delete().eq("id", value: r.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_reservations").delete()
+                .eq("id", value: r.id).select("id").execute().value
+            try WrittenRows.require(rows)
             // Clear its auto-added itinerary entries (treat as a reservation with
             // no dates), which also reloads.
             var cleared = r; cleared.startAt = nil; cleared.endAt = nil
@@ -533,7 +542,9 @@ final class TripDetailStore {
 
     func deleteDay(_ day: ItineraryDay) async {
         do {
-            try await supabase.from("fam_trip_itinerary").delete().eq("id", value: day.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_itinerary").delete()
+                .eq("id", value: day.id).select("id").execute().value
+            try WrittenRows.require(rows)
             noteWrite()
             itinerary.removeAll { $0.id == day.id }
         } catch { failed("delete the day", error) }
@@ -761,8 +772,9 @@ final class TripDetailStore {
         noteWrite()
         if let idx = packing.firstIndex(where: { $0.id == item.id }) { packing[idx] = updated }
         do {
-            try await supabase.from("fam_trip_packing")
-                .update(["checked": updated.checked]).eq("id", value: item.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_packing")
+                .update(["checked": updated.checked]).eq("id", value: item.id).select("id").execute().value
+            try WrittenRows.require(rows)
         } catch {
             // The optimistic flip did not save: put it back unless something newer replaced it.
             if let idx = packing.firstIndex(where: { $0.id == item.id }), packing[idx] == updated { packing[idx] = item }
@@ -772,7 +784,9 @@ final class TripDetailStore {
 
     func deletePacking(_ item: PackingItem) async {
         do {
-            try await supabase.from("fam_trip_packing").delete().eq("id", value: item.id).execute()
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_packing").delete()
+                .eq("id", value: item.id).select("id").execute().value
+            try WrittenRows.require(rows)
             noteWrite()
             packing.removeAll { $0.id == item.id }
         } catch { failed("delete the packing item", error) }
@@ -927,8 +941,12 @@ final class TripDetailStore {
 
     func deleteDocument(_ doc: TripDocument) async {
         do {
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_documents").delete()
+                .eq("id", value: doc.id).select("id").execute().value
+            try WrittenRows.require(rows)
+            // The file goes only once the row has: a refused delete must not leave a
+            // row pointing at a file that is gone.
             if let path = doc.storagePath { try? await StorageService.remove(path: path) }
-            try await supabase.from("fam_trip_documents").delete().eq("id", value: doc.id).execute()
             noteWrite()
             documents.removeAll { $0.id == doc.id }
         } catch { failed("delete the document", error) }

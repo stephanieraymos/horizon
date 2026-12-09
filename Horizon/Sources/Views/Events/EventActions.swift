@@ -9,6 +9,9 @@ import SwiftUI
 struct EventActions: ViewModifier {
     @Binding var event: FamilyEvent?
     var allowLinkEdit: Bool = true
+    /// The host is never inside a sheet, so the new countdown's editor can open
+    /// above the shell and survive a fold (horizon#9).
+    var sheetsAboveShell = false
     var onOpenTrip: (Trip) -> Void
     var onLinkTrip: (FamilyEvent) -> Void = { _ in }
     var onEditCountdown: (FamilyEvent) -> Void = { _ in }
@@ -64,7 +67,7 @@ struct EventActions: ViewModifier {
             } message: { ev in
                 Text("Plan a party, a gathering or a trip around “\(ev.title)”.")
             }
-            .sheet(item: $creatingOneDayFrom) { ev in
+            .foldSafeSheet(item: $creatingOneDayFrom, aboveShell: sheetsAboveShell) { ev in
                 EventEditView(existing: nil, prefillTitle: ev.title, prefillDate: seedDate(ev))
             }
     }
@@ -93,10 +96,12 @@ startTime: trip.startTime,
 extension View {
     func eventActions(event: Binding<FamilyEvent?>,
                       allowLinkEdit: Bool = true,
+                      sheetsAboveShell: Bool = false,
                       onOpenTrip: @escaping (Trip) -> Void,
                       onLinkTrip: @escaping (FamilyEvent) -> Void = { _ in },
                       onEditCountdown: @escaping (FamilyEvent) -> Void = { _ in }) -> some View {
         modifier(EventActions(event: event, allowLinkEdit: allowLinkEdit,
+                              sheetsAboveShell: sheetsAboveShell,
                               onOpenTrip: onOpenTrip, onLinkTrip: onLinkTrip,
                               onEditCountdown: onEditCountdown))
     }

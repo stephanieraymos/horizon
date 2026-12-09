@@ -14,10 +14,10 @@ struct NotesTabView: View {
     @Environment(ShellContinuity.self) private var continuity
     private var editing: TravelNote? {
         get { continuity.openNote }
-        nonmutating set { continuity.openNote = newValue }
+        nonmutating set { continuity.setOpenNote(newValue) }
     }
     private var editingBinding: Binding<TravelNote?> {
-        Binding(get: { continuity.openNote }, set: { continuity.openNote = $0 })
+        Binding(get: { continuity.openNote }, set: { continuity.setOpenNote($0) })
     }
 
     /// iPad/Split-View/the Duo's inner display — the same check AppShellKit uses
@@ -33,7 +33,8 @@ struct NotesTabView: View {
                     listColumn
                 } detail: {
                     if let note = editing {
-                        TravelNoteEditorView(note: note, embedded: true) { editing = nil }
+                        TravelNoteEditorView(note: note, embedded: true,
+                                             restoring: continuity.noteDraft(for: note.id)) { editing = nil }
                             // A fresh id per note so the editor's @State (title,
                             // blocks, tags) resets when the selection changes
                             // instead of carrying the previous note's draft over.
@@ -48,7 +49,9 @@ struct NotesTabView: View {
             } else {
                 NavigationStack {
                     listColumn
-                        .sheet(item: editingBinding) { TravelNoteEditorView(note: $0) }
+                        .sheet(item: editingBinding) {
+                            TravelNoteEditorView(note: $0, restoring: continuity.noteDraft(for: $0.id))
+                        }
                 }
             }
         }
@@ -117,6 +120,9 @@ struct TravelNoteEditorView: View {
     @Environment(TravelNotesStore.self) private var store
     @Environment(FamilyStore.self) private var family
     @Environment(\.dismiss) private var dismiss
+    /// Holds her unsaved edits, so the editor a fold rebuilds starts from them
+    /// (horizon#9). Optional: the editor also works outside MainTabView.
+    @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
 
     @State private var draft: TravelNote
     @State private var blocks: [ContentBlock]
@@ -129,10 +135,12 @@ struct TravelNoteEditorView: View {
     private var embedded: Bool
     private var onClose: (() -> Void)?
 
-    init(note: TravelNote, embedded: Bool = false, onClose: (() -> Void)? = nil) {
-        _draft = State(initialValue: note)
-        _blocks = State(initialValue: note.content)
-        _tagsText = State(initialValue: note.tags.joined(separator: ", "))
+    init(note: TravelNote, embedded: Bool = false, restoring saved: NoteDraft? = nil,
+         onClose: (() -> Void)? = nil) {
+        let start = saved?.note.id == note.id ? saved : nil
+        _draft = State(initialValue: start?.note ?? note)
+        _blocks = State(initialValue: start?.blocks ?? note.content)
+        _tagsText = State(initialValue: start?.tagsText ?? note.tags.joined(separator: ", "))
         self.embedded = embedded
         self.onClose = onClose
     }
@@ -168,10 +176,19 @@ struct TravelNoteEditorView: View {
         #endif
         .toolbar {
             if !embedded {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark") { continuity?.noteDraft = nil; dismiss() }.horizonToolbarLabel()
+                }
             }
             ToolbarItem(placement: .confirmationAction) { Button("Save", systemImage: "checkmark") { Task { await save() } }.horizonToolbarLabel() }
         }
+        .onChange(of: draft.title) { keepDraft() }
+        .onChange(of: tagsText) { keepDraft() }
+        .onChange(of: blocks) { keepDraft() }
+    }
+
+    private func keepDraft() {
+        continuity?.noteDraft = NoteDraft(note: draft, blocks: blocks, tagsText: tagsText)
     }
 
     private func save() async {
@@ -181,6 +198,7 @@ struct TravelNoteEditorView: View {
         if draft.createdBy == nil { draft.createdBy = family.currentMember?.id }
         // A failed save keeps the editor and its draft up (the store reports why).
         guard await store.save(draft) else { return }
+        continuity?.noteDraft = nil
         if embedded { onClose?() } else { dismiss() }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 /// Image loading for Horizon. EVERY remote image MUST go through this — never
 /// use bare `AsyncImage`, which keeps no disk cache and re-downloads on each
@@ -43,12 +44,36 @@ enum HorizonImageLoader {
         if cover.hasPrefix("http") {
             guard let url = URL(string: cover) else { return nil }
             if let c = memory.object(forKey: url as NSURL) { return c }
+            let startedAt = purgeCount
             guard let (data, _) = try? await session.data(from: url), let ui = UIImage(data: data) else { return nil }
+            guard purgeCount == startedAt else { return nil }
             memory.setObject(ui, forKey: url as NSURL)
             return ui
         } else {
             return await cachedStorageImage(path: cover)
         }
+    }
+
+    // MARK: Account change
+
+    /// Bumped by every purge. A fetch that started before a purge must not put the
+    /// old account's image back into a cache after it.
+    private static let purges = OSAllocatedUnfairLock(initialState: 0)
+    static var purgeCount: Int { purges.withLock { $0 } }
+
+    /// Sign-out or a different account (`RootView.resetForAccountChange`, horizon#2):
+    /// no cache may keep the previous account's photos, which are private Storage
+    /// objects. Empties the memory cache, the path-keyed disk cache and the shared
+    /// URL cache (http covers), and forgets in-flight joins.
+    static func purgeForAccountChange() {
+        purges.withLock { $0 += 1 }
+        memory.removeAllObjects()
+        let fm = FileManager.default
+        if let files = try? fm.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: nil) {
+            for file in files { try? fm.removeItem(at: file) }
+        }
+        URLCache.shared.removeAllCachedResponses()
+        Task { await InFlightLoads.shared.forgetAll() }
     }
 
     // MARK: Private-object disk cache (keyed by stable storage path)
@@ -60,7 +85,8 @@ enum HorizonImageLoader {
         return dir
     }()
 
-    private static func diskURL(forPath path: String) -> URL {
+    /// Internal (not private) so tests can check a purge empties it.
+    static func diskURL(forPath path: String) -> URL {
         diskDir.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_"))
     }
 
@@ -84,10 +110,14 @@ enum HorizonImageLoader {
             memory.setObject(ui, forKey: key)
             return ui
         }
+        let startedAt = purgeCount
         do {
             let url = try await StorageService.signedURL(path: path)
             let (data, _) = try await session.data(from: url)
             guard let ui = UIImage(data: data) else { return nil }
+            // A purge landed while this was on the wire: the image belongs to the
+            // account that just left, so it is neither cached nor shown.
+            guard purgeCount == startedAt else { return nil }
             memory.setObject(ui, forKey: key)
             try? data.write(to: file, options: .atomic)
             return ui
@@ -105,9 +135,12 @@ private actor InFlightLoads {
         let task = Task { await work() }
         tasks[path] = task
         let image = await task.value
-        tasks[path] = nil
+        if tasks[path] == task { tasks[path] = nil }
         return image
     }
+
+    /// After a purge a new load must not join a fetch made for the old account.
+    func forgetAll() { tasks.removeAll() }
 }
 
 /// Cover image rendered aspect-fill, positioned to a focal point (0..1) so the
@@ -187,9 +220,11 @@ struct CachedRemoteImage<Placeholder: View>: View {
         if let cached = HorizonImageLoader.memory.object(forKey: url as NSURL) {
             image = cached; return
         }
+        let startedAt = HorizonImageLoader.purgeCount
         do {
             let (data, _) = try await HorizonImageLoader.session.data(from: url)
-            guard !Task.isCancelled, let ui = UIImage(data: data) else { return }
+            guard !Task.isCancelled, HorizonImageLoader.purgeCount == startedAt,
+                  let ui = UIImage(data: data) else { return }
             HorizonImageLoader.memory.setObject(ui, forKey: url as NSURL)
             image = ui
         } catch {

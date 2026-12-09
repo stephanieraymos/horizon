@@ -60,8 +60,9 @@ struct TripDocumentsSection: View {
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first { Task { await handleFile(url) } }
         }
-        .sheet(item: $viewing) { DocumentViewer(doc: $0) }
-        .sheet(isPresented: $addingLink) {
+        // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps them (horizon#9).
+        .foldSafeSheet(item: $viewing) { DocumentViewer(doc: $0) }
+        .foldSafeSheet(isPresented: $addingLink) {
             AddLinkSheet { url, title in
                 await store.addLink(familyID: familyID, url: url, title: title,
                                     createdBy: family.currentMember?.id)

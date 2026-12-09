@@ -33,16 +33,21 @@ struct CountdownsView: View {
     @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
     /// As a tab root (`pushKey` set) the pushed plan / countdown live in
     /// `ShellContinuity`, so a fold pushes them again and an editor opened from
-    /// them keeps its screen (horizon#9). Pushed from Home's "See all" it keeps
-    /// them locally: Home's own push is what survives there.
+    /// them keeps its screen (horizon#9). Pushed from Home's "See all" it is
+    /// `pushKey: .home, nested: true`: its pushes are one level below Home's.
     var pushKey: HorizonTab? = nil
+    var nested = false
 
     private var pushedTrip: Binding<Trip?> {
-        if let pushKey, let continuity { return continuity.pushedTrip(in: pushKey) }
+        if let pushKey, let continuity {
+            return nested ? continuity.nestedTrip(in: pushKey) : continuity.pushedTrip(in: pushKey)
+        }
         return $localTrip
     }
     private var pushedCountdown: Binding<CountdownRoute?> {
-        if let pushKey, let continuity { return continuity.pushedCountdown(in: pushKey) }
+        if let pushKey, let continuity {
+            return nested ? continuity.nestedCountdown(in: pushKey) : continuity.pushedCountdown(in: pushKey)
+        }
         return $localCountdown
     }
     @State private var showPast = false
@@ -134,10 +139,12 @@ struct CountdownsView: View {
         .editorAboveShell($isCreatingCountdown) { .event(existing: nil) }
         .editorAboveShell($editing) { .event(existing: $0) }
         .editorAboveShell($newKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
-        .sheet(item: $openedTrip) { trip in
+        // Above the shell, so a fold keeps the plan and anything open in it (horizon#9).
+        .foldSafeSheet(item: $openedTrip, aboveShell: true) { trip in
             NavigationStack { TripDetailView(trip: trip) }
         }
-        .eventActions(event: $planFrom, allowLinkEdit: false, onOpenTrip: { openedTrip = $0 })
+        .eventActions(event: $planFrom, allowLinkEdit: false, sheetsAboveShell: true,
+                      onOpenTrip: { openedTrip = $0 })
         .task {
             await trips.refreshIfStale()
             await events.refreshIfStale()

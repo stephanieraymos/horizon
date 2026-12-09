@@ -77,3 +77,8 @@ Phase files: `phase-1.md` ... `phase-6.md` beside this one. The issue bodies hol
 - Popcorn 1.11.0: iOS build 1796774169 and Mac build 1796774527, both in internal testing.
 - Horizon 2.3.0: iOS build 1796804907 (processing VALID, IN_BETA_TESTING); Mac build 1796805202 uploaded, processing check pending.
 - First Horizon attempts failed at export ("No Accounts", App Group missing in the portal) until the App Group was registered and Xcode was signed in. Version bump reverted each time.
+
+## Ticket statuses after ship (2026-12-09, replaces "open: device check" above)
+- Closed as shipped: horizon #3 #5 #6 #7 #8 #11 #12 #13 #14; popcorn #32 #34 #35 #36 #37 #38 #39. Unverified items are in each closing comment.
+- Open, partly done: horizon #2 (silent AttendeesStore failures, StorageImageKit, editors closing on failed save), #4 (App Store Duo screenshot sets, needed by April 2027), #9 (some sheets still lose drafts on fold), #10 (Apple Passwords save needs a web domain; switch to the shared BiometricAuth).
+- Open, not started: horizon #15 #16 #17; popcorn #40.

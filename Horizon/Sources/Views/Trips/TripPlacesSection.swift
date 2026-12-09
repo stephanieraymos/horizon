@@ -71,9 +71,11 @@ struct TripPlacesSection: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { addingCategory != nil },
-                                    set: { if !$0 { addingCategory = nil } })) {
-            let category = addingCategory
+        // The category rides in the item: above the shell the content is built
+        // after `addingCategory` has already been cleared.
+        .foldSafeSheet(item: Binding(get: { addingCategory.map(AddingPlace.init) },
+                                     set: { addingCategory = $0?.category })) { adding in
+            let category: String? = adding.category
             LocationSearchSheet { result in
                 Task {
                     if let place = await trips.saveIfNew(familyID: familyID, name: result.name,
@@ -99,4 +101,10 @@ struct TripPlacesSection: View {
         default: return "mappin.circle.fill"
         }
     }
+}
+
+/// Which category "Add place" was opened for (`foldSafeSheet(item:)`).
+private struct AddingPlace: Identifiable {
+    let category: String
+    var id: String { category }
 }

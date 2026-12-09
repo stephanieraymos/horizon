@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1"
-import { classifyAnthropic, MAX_TEXT_CHARS, parseRequest, parseResponse, TOOL, userContent } from "./logic.ts"
+import { classifyAnthropic, MAX_TEXT_CHARS, parseRequest, parseResponse, STATUS, TOOL, userContent } from "./logic.ts"
 
 const toolBody = (items: unknown, stop = "tool_use") => ({
   stop_reason: stop,
@@ -49,7 +49,7 @@ Deno.test("parseResponse validates every field and never fills a gap", () => {
 
 Deno.test("parseResponse fails on refusal, truncation or a missing tool call", () => {
   assertEquals(parseResponse(toolBody([], "refusal")), { fail: "refused" })
-  assertEquals(parseResponse(toolBody([], "max_tokens")), { fail: "upstream" })
+  assertEquals(parseResponse(toolBody([], "max_tokens")), { fail: "one_at_a_time" })
   assertEquals(parseResponse({ stop_reason: "end_turn", content: [{ type: "text", text: "hi" }] }), { fail: "upstream" })
   assertEquals(parseResponse(toolBody([])), { items: [] })
 })
@@ -60,4 +60,10 @@ Deno.test("classifyAnthropic maps exhausted credits and overload", () => {
   assertEquals(classifyAnthropic(529, ""), "try_later")
   assertEquals(classifyAnthropic(429, ""), "try_later")
   assertEquals(classifyAnthropic(400, "bad"), "upstream")
+})
+
+Deno.test("throttle and one-at-a-time codes have their statuses", () => {
+  assertEquals(STATUS.rate_limited, 429)
+  assertEquals(STATUS.one_at_a_time, 422)
+  assertEquals(STATUS.unauthorized, 401)
 })

@@ -21,6 +21,9 @@ struct TripDetailView: View {
     @State private var showEdit = false
     @State private var confirmDelete = false
     @State private var editingReservation: Reservation?
+    /// A pasted booking waiting for the paste sheet to finish closing, then
+    /// opened in the editor from that sheet's `onDismiss` (no timed wait).
+    @State private var pendingReview: Reservation?
     @State private var editingActivity: ItineraryEditContext?
     @State private var coverItem: PhotosPickerItem?
     @State private var showMemories = false
@@ -42,7 +45,7 @@ struct TripDetailView: View {
 
     private func openEditor() {
         if editsAboveShell, let continuity {
-            continuity.present(.editTrip(current))
+            continuity.present(.editTrip(current), tripID: current.id)
         } else {
             showEdit = true
         }
@@ -231,8 +234,9 @@ struct TripDetailView: View {
         .task { await detail.load() }
         // An editor shown above the shell may have saved through the store of the
         // screen a fold replaced; reload so this one shows it.
+        // Only an editor this plan opened: another screen's editor closing is not ours.
         .onChange(of: continuity?.editorDismissals) { _, _ in
-            guard editsAboveShell else { return }
+            guard editsAboveShell, continuity?.lastDismissedTripID == trip.id else { return }
             Task { await detail.load(joining: false) }
         }
         // Sections and pushed lists (packing, purchases, documents) follow suit.
@@ -287,14 +291,12 @@ struct TripDetailView: View {
                 return true
             }
         }
-        .foldSafeSheet(isPresented: $showPasteReservation, aboveShell: editsAboveShell) {
+        .foldSafeSheet(isPresented: $showPasteReservation, aboveShell: editsAboveShell,
+                       onDismiss: openPendingReview) {
             PasteReservationSheet(familyID: current.familyID, tripID: current.id,
                                   tripStart: current.departDate, tripEnd: current.returnDate, onReview: { parsed in
-                // Let the paste sheet finish dismissing before presenting the editor.
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 350_000_000)
-                    editingReservation = parsed
-                }
+                // Opened once the paste sheet has finished closing (`openPendingReview`).
+                pendingReview = parsed
             }, onImportMany: { list in
                 var failed: [Reservation] = []
                 for r in list where await !detail.saveReservation(r) { failed.append(r) }
@@ -304,8 +306,11 @@ struct TripDetailView: View {
         .confirmationDialog("Delete this \(current.kind.label.lowercased())?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete \(current.kind.label)", role: .destructive) {
                 Task {
-                    await events.deleteForTrip(current.id)
-                    if await trips.delete(current) { dismiss() }
+                    // Delete first: a refused delete must not cost the plan its countdown.
+                    let plan = current
+                    guard await trips.delete(plan) else { return }
+                    await events.deleteForTrip(plan.id)
+                    dismiss()
                 }
             }
         }
@@ -314,6 +319,14 @@ struct TripDetailView: View {
                                     set: { if !$0 { calendarMessage = nil } })) {
             Button("OK", role: .cancel) { calendarMessage = nil }
         } message: { Text(calendarMessage ?? "") }
+        // Every foldSafeSheet above and in the sections: closing one reloads only this plan.
+        .environment(\.sheetOwnerTripID, trip.id)
+    }
+
+    private func openPendingReview() {
+        guard let parsed = pendingReview else { return }
+        pendingReview = nil
+        editingReservation = parsed
     }
 
     /// "Not going": archive the trip and drop its countdown.

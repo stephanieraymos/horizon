@@ -32,6 +32,8 @@ final class ShellContinuityTests: XCTestCase {
         XCTAssertEqual(continuity.editor?.id, id)
 
         continuity.editor = nil // the sheet's dismissal
+        XCTAssertFalse(continuity.present(.event(existing: nil)), "still animating away")
+        continuity.editorDidDismiss()
         XCTAssertTrue(continuity.present(.event(existing: nil)))
         XCTAssertNotEqual(continuity.editor?.id, id, "a new request is a new sheet")
     }
@@ -132,5 +134,68 @@ final class ShellContinuityTests: XCTestCase {
 
         continuity.setOpenNote(TravelNote(familyID: familyID))
         XCTAssertNil(continuity.noteDraft, "another note's editor starts clean")
+    }
+
+    // MARK: review fixes (2026-12-09)
+
+    /// A foldSafeSheet clears its own item before handing the sheet over, so a
+    /// refusal would lose it: it is queued and shown once the sheet ahead closes.
+    func testASheetRequestedWhileAnotherIsUpIsQueuedNotDropped() {
+        let continuity = ShellContinuity()
+        var order: [String] = []
+        continuity.enqueue(ShellEditor(kind: .view { AnyView(Text("Paste")) },
+                                       onDismiss: { order.append("paste closed") }))
+        let paste = continuity.editor?.id
+        continuity.enqueue(ShellEditor(kind: .view { AnyView(Text("Review")) }))
+        XCTAssertEqual(continuity.editor?.id, paste, "the open sheet is not replaced")
+        XCTAssertEqual(continuity.pending.count, 1)
+
+        continuity.editor = nil          // the paste sheet starts closing
+        XCTAssertNil(continuity.editor, "nothing opens while it is still animating away")
+        continuity.editorDidDismiss()    // ...and has gone
+        XCTAssertEqual(order, ["paste closed"])
+        XCTAssertNotNil(continuity.editor, "the queued review opens next")
+        XCTAssertNotEqual(continuity.editor?.id, paste)
+        XCTAssertTrue(continuity.pending.isEmpty)
+    }
+
+    func testOnlyTheOwningPlanSeesItsEditorClose() {
+        let continuity = ShellContinuity()
+        let trip = Trip(familyID: UUID(), name: "Maui")
+        continuity.present(.editTrip(trip), tripID: trip.id)
+        continuity.editor = nil
+        continuity.editorDidDismiss()
+        XCTAssertEqual(continuity.lastDismissedTripID, trip.id)
+
+        continuity.present(.event(existing: nil))
+        continuity.editor = nil
+        continuity.editorDidDismiss()
+        XCTAssertNil(continuity.lastDismissedTripID, "a countdown editor belongs to no plan")
+    }
+
+    func testAnAccountChangeClearsEverythingTheShellHeld() {
+        let continuity = ShellContinuity()
+        let trip = Trip(familyID: UUID(), name: "Maui")
+        continuity.present(.editTrip(trip))
+        continuity.enqueue(ShellEditor(kind: .event(existing: nil)))
+        continuity.pushedTrip(in: .home).wrappedValue = trip
+        continuity.showsAllCountdowns(in: .countdowns).wrappedValue = true
+        continuity.nestedTrip(in: .countdowns).wrappedValue = trip
+        let note = TravelNote(familyID: UUID())
+        continuity.setOpenNote(note)
+        continuity.noteDraft = NoteDraft(note: note, blocks: [], tagsText: "")
+        continuity.openTrip = trip
+        continuity.showsNotes = true
+
+        continuity.resetForAccountChange()
+        XCTAssertNil(continuity.editor)
+        XCTAssertTrue(continuity.pending.isEmpty)
+        XCTAssertTrue(continuity.pushes.isEmpty)
+        XCTAssertTrue(continuity.nestedPushes.isEmpty)
+        XCTAssertNil(continuity.noteDraft)
+        XCTAssertNil(continuity.openNote)
+        XCTAssertNil(continuity.openTrip)
+        XCTAssertFalse(continuity.showsNotes)
+        XCTAssertTrue(continuity.present(.event(existing: nil)), "the next account can open an editor at once")
     }
 }

@@ -5,7 +5,7 @@ import Supabase
 /// Each case has its own message so she knows whether to wait, shorten the
 /// text, or that the AI credit has run out.
 enum ReservationDraftError: LocalizedError, Equatable {
-    case creditsExhausted, busy, tooLong, signedOut, refused, failed
+    case creditsExhausted, busy, tooLong, signedOut, refused, dailyLimit, oneAtATime, failed
 
     init(code: String?) {
         switch code {
@@ -14,6 +14,8 @@ enum ReservationDraftError: LocalizedError, Equatable {
         case "too_large":         self = .tooLong
         case "unauthorized":      self = .signedOut
         case "refused":           self = .refused
+        case "rate_limited":      self = .dailyLimit
+        case "one_at_a_time":     self = .oneAtATime
         default:                  self = .failed
         }
     }
@@ -23,8 +25,11 @@ enum ReservationDraftError: LocalizedError, Equatable {
         case .creditsExhausted: return "AI drafting is out of credit right now. Scan without AI, or add the booking by hand."
         case .busy:             return "The AI service is busy. Try again in a minute."
         case .tooLong:          return "That text is too long to draft from. Paste just the booking part."
-        case .signedOut:        return "Your session has expired. Sign in again to draft with AI."
+        // Also a signed-in account outside the family: drafting is family-only.
+        case .signedOut:        return "AI drafting needs a signed-in family account. Sign in again to draft with AI."
         case .refused:          return "The AI couldn't draft from that text. Try Scan, or add it by hand."
+        case .dailyLimit:       return "That's today's AI drafting allowance used up. Try again tomorrow, or add the booking by hand."
+        case .oneAtATime:       return "That text holds too much to draft at once. Paste one booking at a time."
         case .failed:           return "Couldn't draft bookings from that text. Try again, or use Scan."
         }
     }

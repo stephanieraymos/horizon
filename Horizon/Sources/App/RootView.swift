@@ -50,6 +50,9 @@ struct RootView: View {
     /// Whose rows the stores were loaded for. A different value at the next
     /// `.task(id:)` is a sign-out or an account switch (horizon#2).
     @State private var loadedFor: UUID?
+    /// What the shell has open, pushed or half-typed (horizon#9). Owned here so an
+    /// account change clears it with the stores.
+    @State private var continuity = ShellContinuity()
     #if DEBUG
     /// `-HorizonDemo -HorizonDraftReview`: the AI review screen for a screenshot.
     @State private var showsDraftReviewStub = DemoMode.showsDraftReview
@@ -81,7 +84,7 @@ struct RootView: View {
     var body: some View {
         Group {
             switch screen {
-            case .app:       MainTabView()
+            case .app:       MainTabView(continuity: continuity)
             case .restoring: ProgressView()
             case .offline:   OfflineSessionView()
             case .signIn:    SignInView()
@@ -190,6 +193,7 @@ struct RootView: View {
         packingTemplates.resetForAccountChange()
         travelerProfiles.resetForAccountChange()
         dashboard.resetForAccountChange()
+        continuity.resetForAccountChange() // open editor, queued sheets, pushes, the Notes draft
         ActionErrors.shared.clear()
         WidgetSync.clear()                 // the widget must not keep the old account's plans
         SpotlightIndex.clear()             // nor Spotlight its trips and places (horizon#6)

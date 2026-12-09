@@ -73,9 +73,10 @@ struct MainTabView: View {
     /// Settings is a sidebar-only row; it sits beside, not inside, `selectedTab`
     /// so the tab bar never receives an id it does not know.
     @State private var showsSettings = false
-    /// What is open inside a tab, kept here so a shell swap (fold/unfold) does not
-    /// drop it along with the tab's own view tree (horizon#9).
-    @State private var continuity = ShellContinuity()
+    /// What is open inside a tab, kept above this view so a shell swap (fold/unfold)
+    /// does not drop it along with the tab's own view tree (horizon#9), and owned by
+    /// RootView so an account change can clear it.
+    @Bindable var continuity: ShellContinuity
 
     /// Any window that is regular in BOTH directions gets the sidebar shell (iPad,
     /// Mac, and the iPhone Duo's inner display, which is a PHONE idiom at
@@ -160,16 +161,64 @@ final class ShellContinuity {
     /// it restores from here and clears it on Save or Cancel.
     var noteDraft: NoteDraft?
 
-    /// Opens `kind` unless an editor is already up: a second request must not
-    /// replace (and so discard) the draft on screen. Returns whether it opened.
+    /// The editor the root sheet is showing or still animating away. Set on
+    /// present, cleared only when the sheet reports it has gone (`editorDidDismiss`):
+    /// a sheet presented during the previous one's dismissal can be dropped.
+    private var shown: ShellEditor?
+    /// Requests that arrived while the root sheet was busy (`enqueue`), shown in
+    /// order as each sheet finishes closing.
+    private(set) var pending: [ShellEditor] = []
+    /// The plan the editor that last closed belonged to (`ShellEditor.tripID`), so
+    /// only that plan's screen reloads on `editorDismissals`.
+    private(set) var lastDismissedTripID: UUID?
+
+    /// Opens `kind` unless an editor is up or still closing: a second request must
+    /// not replace (and so discard) the draft on screen. Returns whether it opened.
     @discardableResult
-    func present(_ kind: ShellEditor.Kind) -> Bool {
-        guard editor == nil else { return false }
-        editor = ShellEditor(kind: kind)
+    func present(_ kind: ShellEditor.Kind, tripID: UUID? = nil) -> Bool {
+        present(ShellEditor(kind: kind, tripID: tripID))
+    }
+
+    @discardableResult
+    func present(_ request: ShellEditor) -> Bool {
+        guard editor == nil, shown == nil else { return false }
+        editor = request
+        shown = request
         return true
     }
 
-    func editorDidDismiss() { editorDismissals += 1 }
+    /// Opens `request` now if the root sheet is free, else once every sheet ahead
+    /// of it has closed. Never drops it: a caller that has already cleared its own
+    /// item must use this, not `present`.
+    func enqueue(_ request: ShellEditor) {
+        if !present(request) { pending.append(request) }
+    }
+
+    func editorDidDismiss() {
+        let closed = shown
+        shown = nil
+        lastDismissedTripID = closed?.tripID
+        editorDismissals += 1
+        closed?.onDismiss?()
+        if editor == nil, !pending.isEmpty {
+            present(pending.removeFirst())
+        }
+    }
+
+    /// Sign-out or a different account (RootView): nothing the old account had
+    /// open, pushed or typed may survive into the next one.
+    func resetForAccountChange() {
+        editor = nil
+        shown = nil   // the shell is torn down on sign-out; its onDismiss may never come
+        pending = []
+        openTrip = nil
+        showsNotes = false
+        openNote = nil
+        noteDraft = nil
+        pushes = [:]
+        nestedPushes = [:]
+        lastDismissedTripID = nil
+    }
 
     /// `tab`'s pushed plan, for `.navigationDestination(item:)`. Clearing it
     /// leaves a pushed countdown alone (and the reverse).
@@ -252,6 +301,10 @@ enum ShellPush: Hashable {
 /// One editor request for `ShellContinuity.editor`. Its id is minted once per
 /// request, so re-rendering `MainTabView` (as a fold does) keeps the same sheet.
 struct ShellEditor: Identifiable {
+    /// Which plan's screen asked for it, if any (`lastDismissedTripID`).
+    var tripID: UUID? = nil
+    /// Runs once the sheet has finished closing, before any queued request opens.
+    var onDismiss: (() -> Void)? = nil
     enum Kind {
         /// A new plan, built once the family id is known (the sheet shows a
         /// loading line until then, as the in-tab sheets did).
@@ -263,6 +316,12 @@ struct ShellEditor: Identifiable {
     }
     let id = UUID()
     let kind: Kind
+
+    init(kind: Kind, tripID: UUID? = nil, onDismiss: (() -> Void)? = nil) {
+        self.kind = kind
+        self.tripID = tripID
+        self.onDismiss = onDismiss
+    }
 }
 
 /// The sheet content for a `ShellEditor`.
@@ -319,7 +378,7 @@ private struct EditorAboveShell<Item>: ViewModifier {
         content.onChange(of: item != nil) { _, isSet in
             guard isSet, let value = item else { return }
             item = nil
-            continuity.present(make(value))
+            continuity.enqueue(ShellEditor(kind: make(value)))
         }
     }
 }
@@ -330,6 +389,9 @@ extension EnvironmentValues {
     /// from a tab root), and reset to false inside every sheet, since a root
     /// sheet cannot present over another sheet.
     @Entry var opensSheetsAboveShell = false
+    /// The plan whose screen a `foldSafeSheet` belongs to (set by `TripDetailView`),
+    /// so closing it reloads only that plan.
+    @Entry var sheetOwnerTripID: UUID? = nil
 }
 
 extension View {
@@ -339,19 +401,20 @@ extension View {
     /// editor sheet above both shells, so its `@State` draft outlives the shell
     /// swap. Elsewhere it is an ordinary local sheet. Only where the view is never
     /// itself inside a sheet.
+    /// `onDismiss` runs once the sheet has finished closing, wherever it was shown.
     func foldSafeSheet<Item: Identifiable, Sheet: View>(
-        item: Binding<Item?>, aboveShell: Bool? = nil,
+        item: Binding<Item?>, aboveShell: Bool? = nil, onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
-        modifier(FoldSafeSheet(item: item, aboveShell: aboveShell, sheet: content))
+        modifier(FoldSafeSheet(item: item, aboveShell: aboveShell, onDismiss: onDismiss, sheet: content))
     }
 
     func foldSafeSheet<Sheet: View>(
-        isPresented: Binding<Bool>, aboveShell: Bool? = nil,
+        isPresented: Binding<Bool>, aboveShell: Bool? = nil, onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Sheet) -> some View {
         foldSafeSheet(item: Binding<SheetFlag?>(
             get: { isPresented.wrappedValue ? SheetFlag() : nil },
             set: { isPresented.wrappedValue = $0 != nil }),
-                      aboveShell: aboveShell, content: { _ in content() })
+                      aboveShell: aboveShell, onDismiss: onDismiss, content: { _ in content() })
     }
 }
 
@@ -363,23 +426,28 @@ struct SheetFlag: Identifiable {
 private struct FoldSafeSheet<Item: Identifiable, Sheet: View>: ViewModifier {
     @Binding var item: Item?
     let aboveShell: Bool?
+    let onDismiss: (() -> Void)?
     let sheet: (Item) -> Sheet
     @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
     @Environment(\.opensSheetsAboveShell) private var inherited
+    @Environment(\.sheetOwnerTripID) private var ownerTripID
 
     private var root: ShellContinuity? { (aboveShell ?? inherited) ? continuity : nil }
 
     func body(content: Content) -> some View {
         let routed = root != nil
         content
-            .sheet(item: Binding(get: { routed ? nil : item }, set: { item = $0 })) {
+            .sheet(item: Binding(get: { routed ? nil : item }, set: { item = $0 }), onDismiss: onDismiss) {
                 sheet($0).environment(\.opensSheetsAboveShell, false)
             }
             .onChange(of: item?.id) { _, id in
                 guard id != nil, let root, let value = item else { return }
                 item = nil
                 let make = sheet
-                root.present(.view { AnyView(make(value)) })
+                // Queued, never refused: `item` is already cleared, so a refusal
+                // here would drop the request without a trace.
+                root.enqueue(ShellEditor(kind: .view { AnyView(make(value)) },
+                                         tripID: ownerTripID, onDismiss: onDismiss))
             }
     }
 }

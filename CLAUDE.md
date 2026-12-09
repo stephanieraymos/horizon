@@ -63,7 +63,12 @@ as `anchor + rate × weeks − used`; that overstates the balance near the cap.
 
 - **An editor that must survive a fold opens through `ShellContinuity.present(...)`** (MainTabView), which
   shows it from ONE root `.sheet(item: $continuity.editor)` above both shells. A sheet hosted inside a tab
-  dies with the shell swap and takes the draft with it. `present` refuses while an editor is up.
+  dies with the shell swap and takes the draft with it. `present` refuses while an editor is up OR still
+  animating out (until `editorDidDismiss`); `foldSafeSheet` and the `editor` modifier use `enqueue`, which
+  never refuses: a queued request opens after the current sheet's `editorDidDismiss` (a sheet's
+  `onDismiss:` runs first, so a hand-off like paste → reservation editor needs no sleep). A plan reloads
+  on `editorDismissals` only when `lastDismissedTripID` is its own (`\.sheetOwnerTripID`, set by
+  `TripDetailView`). `ShellContinuity` is owned by RootView and cleared on an account change.
 - **A screen pushed from a tab root keeps its push in `continuity.pushes[tab]`**, so the trip/event under
   the editor is still there after the swap. After a delete from that editor, pop via `editorDismissals`
   (CountdownDetailView `popIfDeleted`).
@@ -393,3 +398,15 @@ differently, since focus is a fraction of the spare area, not a point.
 - **App Intents share the UI's stores** through `IntentStores`, set in `HorizonApp.init`; a
   store created inline in a `@State` default would give intents a second, empty copy.
   Spotlight entities are cleared in `RootView.resetForAccountChange` (`SpotlightIndex.clear`).
+
+## parse-reservation: AI drafts are family-only and capped (horizon#17, 2026-12-09)
+
+- **Signed in is not enough**: the family project allows sign-up, so the function also requires
+  `fam_current_family_id()` (caller's JWT) and answers `unauthorized` (401) without a family row.
+- **Per-user daily cap of 40** (UTC day): `fam_horizon_ai_draft_reserve()` (SECURITY DEFINER, migration
+  `20261209120000`) atomically bumps `fam_horizon_ai_usage` and returns false at the cap →
+  `rate_limited` (429). It is called only after the body validates, right before the model call.
+- **A `max_tokens` stop is `one_at_a_time`** (422, "paste one booking at a time"); max_tokens is 12000.
+  The app maps every code in `ReservationDrafter`; a new server code needs a case there too.
+- **Times are device-local wall clock** (`HH:MM` as written in the email, no zone), like `event_time`.
+- **The live model call has never been verified end to end** (only `deno test` on logic.ts and the 401).

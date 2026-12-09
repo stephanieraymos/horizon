@@ -192,7 +192,7 @@ struct AttendeesSection: View {
             }
             await store.load(tripID: tripID, familyID: familyID, seeds: seeds)
         }
-        .sheet(isPresented: $showAdd) {
+        .foldSafeSheet(isPresented: $showAdd) {
             AddAttendeeSheet(tripID: tripID, familyID: familyID, store: store,
                              existingMemberIDs: Set(store.attendees.compactMap { $0.memberID }))
         }

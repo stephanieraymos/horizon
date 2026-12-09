@@ -7,8 +7,10 @@ export const MAX_TEXT_CHARS = 12000
 export const MAX_ITEMS = 20
 
 export type ErrCode = "bad_input" | "unauthorized" | "too_large" | "credits_exhausted" | "try_later" | "upstream" | "refused"
+  | "rate_limited" | "one_at_a_time"
 export const STATUS: Record<ErrCode, number> = {
   bad_input: 400, unauthorized: 401, too_large: 413, credits_exhausted: 503, try_later: 503, upstream: 502, refused: 422,
+  rate_limited: 429, one_at_a_time: 422,
 }
 
 export const TYPES = ["flight", "lodging", "car", "rail", "ferry", "dining", "activity", "themepark", "event", "other"] as const
@@ -122,7 +124,8 @@ export interface DraftItem {
 // becomes null rather than a guess, unknown detail keys are dropped, and there is no price field.
 export function parseResponse(body: any): { items: DraftItem[] } | { fail: ErrCode } {
   if (body?.stop_reason === "refusal") return { fail: "refused" }
-  if (body?.stop_reason === "max_tokens") return { fail: "upstream" }
+  // Out of room mid-answer: almost always a paste holding many bookings. Ask for one at a time.
+  if (body?.stop_reason === "max_tokens") return { fail: "one_at_a_time" }
   const content = Array.isArray(body?.content) ? body.content : []
   const block = content.find((c: any) => c?.type === "tool_use" && c?.name === TOOL.name)
   const raw = block?.input?.items

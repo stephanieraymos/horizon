@@ -73,7 +73,7 @@ struct TripLinksSection: View {
                 }
             }
         }
-        .sheet(isPresented: $showAdd) {
+        .foldSafeSheet(isPresented: $showAdd) {
             AddLinkView(store: store)
         }
     }

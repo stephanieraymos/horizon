@@ -79,10 +79,10 @@ struct TripTodosSection: View {
                 }
             }
         }
-        .sheet(isPresented: $showAdd) {
+        .foldSafeSheet(isPresented: $showAdd) {
             TodoAddView(store: store, familyID: familyID, existing: nil)
         }
-        .sheet(item: $editing) { todo in
+        .foldSafeSheet(item: $editing) { todo in
             TodoAddView(store: store, familyID: familyID, existing: todo)
         }
     }

@@ -103,6 +103,8 @@ final class PasteReservationTests: XCTestCase {
 
     func testErrorCodesMapToHerMessages() {
         XCTAssertEqual(ReservationDraftError(code: "credits_exhausted"), .creditsExhausted)
+        XCTAssertEqual(ReservationDraftError(code: "rate_limited"), .dailyLimit)
+        XCTAssertEqual(ReservationDraftError(code: "one_at_a_time"), .oneAtATime)
         XCTAssertEqual(ReservationDraftError(code: "try_later"), .busy)
         XCTAssertEqual(ReservationDraftError(code: "too_large"), .tooLong)
         XCTAssertEqual(ReservationDraftError(code: "unauthorized"), .signedOut)

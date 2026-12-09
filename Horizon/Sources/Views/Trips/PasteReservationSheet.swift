@@ -9,12 +9,13 @@ struct PasteReservationSheet: View {
     let tripID: UUID
     /// Open the editor for a single detected reservation.
     let onReview: (Reservation) -> Void
-    /// Save several detected reservations at once.
-    let onImportMany: ([Reservation]) -> Void
+    /// Save several detected reservations at once; returns the ones that failed.
+    let onImportMany: ([Reservation]) async -> [Reservation]
 
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var detected: [Reservation] = []
+    @State private var isImporting = false
     @State private var didScan = false
 
     var body: some View {
@@ -67,7 +68,16 @@ struct PasteReservationSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
                     if didScan && detected.count > 1 {
-                        Button("Add \(detected.count)", systemImage: "checkmark") { onImportMany(detected); dismiss() }.horizonToolbarLabel()
+                        Button("Add \(detected.count)", systemImage: "checkmark") {
+                            isImporting = true
+                            Task {
+                                let failed = await onImportMany(detected)
+                                isImporting = false
+                                // Only what didn't save stays, ready to retry.
+                                if failed.isEmpty { dismiss() } else { detected = failed }
+                            }
+                        }.horizonToolbarLabel()
+                            .disabled(isImporting)
                     } else if didScan && detected.count == 1 {
                         Button("Review") { let r = detected[0]; dismiss(); onReview(r) }
                     } else {

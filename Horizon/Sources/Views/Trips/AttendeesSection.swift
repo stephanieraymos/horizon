@@ -72,20 +72,34 @@ final class AttendeesStore {
         }
     }
 
+    private struct IDRow: Decodable { let id: UUID }
+
+    /// Both ask for the row back: a write RLS filters out answers with success and
+    /// zero rows (horizon#2).
     func setStatus(_ a: TripAttendee, _ status: RSVPStatus) async {
         struct P: Encodable { let status: String }
         do {
-            try await supabase.from("fam_trip_attendees").update(P(status: status.rawValue))
-                .eq("id", value: a.id).execute()
+            let rows: [IDRow] = try await supabase.from("fam_trip_attendees")
+                .update(P(status: status.rawValue))
+                .eq("id", value: a.id).select("id").execute().value
+            guard !rows.isEmpty else {
+                ActionErrors.shared.report("Couldn't update the RSVP. You may not have permission to change it.")
+                return
+            }
             if let i = attendees.firstIndex(where: { $0.id == a.id }) { attendees[i].status = status }
-        } catch { /* non-fatal */ }
+        } catch { ActionErrors.shared.report("update the RSVP", error) }
     }
 
     func remove(_ a: TripAttendee) async {
         do {
-            try await supabase.from("fam_trip_attendees").delete().eq("id", value: a.id).execute()
+            let rows: [IDRow] = try await supabase.from("fam_trip_attendees").delete()
+                .eq("id", value: a.id).select("id").execute().value
+            guard !rows.isEmpty else {
+                ActionErrors.shared.report("Couldn't remove the guest. You may not have permission to remove them.")
+                return
+            }
             attendees.removeAll { $0.id == a.id }
-        } catch { /* non-fatal */ }
+        } catch { ActionErrors.shared.report("remove the guest", error) }
     }
 }
 

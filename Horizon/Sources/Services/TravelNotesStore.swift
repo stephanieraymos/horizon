@@ -47,14 +47,17 @@ final class TravelNotesStore {
         notes = []; errorMessage = nil
     }
 
-    func save(_ note: TravelNote) async {
+    @discardableResult
+    func save(_ note: TravelNote) async -> Bool {
         do {
             try await supabase.from("fam_travel_notes").upsert(note).execute()
             flight.noteWrite()
             await load(joining: false)
+            return true
         } catch {
             errorMessage = error.localizedDescription
             ActionErrors.shared.report("save the note", error)
+            return false
         }
     }
 

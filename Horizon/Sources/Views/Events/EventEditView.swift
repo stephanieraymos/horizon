@@ -105,8 +105,7 @@ struct EventEditView: View {
                         Button("Delete countdown", role: .destructive) {
                             if let existing {
                                 Task {
-                                    await events.delete(existing)
-                                    dismiss()
+                                    if await events.delete(existing) { dismiss() }
                                 }
                             }
                         }

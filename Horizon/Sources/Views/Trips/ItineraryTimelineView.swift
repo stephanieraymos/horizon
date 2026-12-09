@@ -139,6 +139,8 @@ struct ItineraryActivityEditView: View {
     @State private var location: String
     @State private var notes: String
     @State private var costText: String
+    /// A new activity keeps one id for this editor, so a retry can't add it twice.
+    @State private var newID = UUID()
 
     init(store: TripDetailStore, activity: ItineraryActivity?, fromDayID: UUID?, initialDate: Date) {
         self.store = store; self.activity = activity; self.fromDayID = fromDayID
@@ -183,7 +185,7 @@ struct ItineraryActivityEditView: View {
                 if activity != nil, let dayID = fromDayID, let existing = activity {
                     Section {
                         Button("Delete activity", role: .destructive) {
-                            Task { await store.deleteActivity(id: existing.id, fromDayID: dayID); dismiss() }
+                            Task { if await store.deleteActivity(id: existing.id, fromDayID: dayID) { dismiss() } }
                         }
                     }
                 }
@@ -203,7 +205,7 @@ struct ItineraryActivityEditView: View {
     private func save() async {
         let cents = Double(costText.replacingOccurrences(of: ",", with: "")).map { Int(($0 * 100).rounded()) }
         var updated = ItineraryActivity(
-            id: activity?.id ?? UUID(),
+            id: activity?.id ?? newID,
             time: hasTime ? ItineraryTime.format(time) : nil,
             title: title.trimmingCharacters(in: .whitespaces),
             locationName: location.nilIfBlank,
@@ -213,7 +215,7 @@ struct ItineraryActivityEditView: View {
             reservationID: activity?.reservationID,
             sort: activity?.sort)
         updated.costCents = cents
-        await store.upsertActivity(updated, onDate: date, fromDayID: fromDayID)
+        guard await store.upsertActivity(updated, onDate: date, fromDayID: fromDayID) else { return }
         await store.syncActivityExpense(updated, onDate: date, payer: family.currentMember?.id)
         dismiss()
     }

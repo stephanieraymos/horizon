@@ -85,11 +85,10 @@ struct TripMoodBoardView: View {
             }
             .sheet(isPresented: $showUploadSheet) {
                 MoodUploadSheet(count: pendingJPEGs.count, existingTags: store.tags) { tag, caption in
-                    Task {
-                        await store.addPhotos(pendingJPEGs, tag: tag, caption: caption,
-                                              familyID: familyID, addedBy: family.currentMember?.userID)
-                        pendingJPEGs = []
-                    }
+                    // Only the ones that failed stay pending, so a retry can't duplicate.
+                    pendingJPEGs = await store.addPhotos(pendingJPEGs, tag: tag, caption: caption,
+                                                         familyID: familyID, addedBy: family.currentMember?.userID)
+                    return pendingJPEGs.isEmpty
                 } onCancel: {
                     pendingJPEGs = []
                 }
@@ -97,7 +96,7 @@ struct TripMoodBoardView: View {
             .fullScreenCover(item: $viewing) { photo in
                 MoodPhotoViewer(photo: photo,
                                 uploaderName: uploaderName(photo.addedBy)) {
-                    Task { await store.delete(photo); viewing = nil }
+                    Task { if await store.delete(photo) { viewing = nil } }
                 } onClose: { viewing = nil }
             }
             .alert("Something went wrong", isPresented: Binding(
@@ -185,6 +184,10 @@ struct TripMoodBoardView: View {
         for item in items {
             if let jpeg = await item.loadUploadJPEG() { out.append(jpeg) }
         }
+        if out.count < items.count {
+            let lost = items.count - out.count
+            ActionErrors.shared.report("Couldn't read \(lost) photo\(lost == 1 ? "" : "s"). If stored in iCloud, open in Photos once, then try again.")
+        }
         guard !out.isEmpty else { return }
         pendingJPEGs = out
         showUploadSheet = true
@@ -215,8 +218,11 @@ private struct MoodChip: View {
 private struct MoodUploadSheet: View {
     let count: Int
     let existingTags: [String]
-    let onAdd: (_ tag: String?, _ caption: String?) -> Void
+    /// True when everything uploaded; false keeps the sheet (and its draft) open.
+    let onAdd: (_ tag: String?, _ caption: String?) async -> Bool
     let onCancel: () -> Void
+
+    @State private var isSaving = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var tag = ""
@@ -250,9 +256,14 @@ private struct MoodUploadSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add", systemImage: "checkmark") {
-                        onAdd(tag.nilIfBlank, caption.nilIfBlank)
-                        dismiss()
+                        isSaving = true
+                        Task {
+                            let ok = await onAdd(tag.nilIfBlank, caption.nilIfBlank)
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
                     }.horizonToolbarLabel()
+                        .disabled(isSaving)
                 }
             }
         }

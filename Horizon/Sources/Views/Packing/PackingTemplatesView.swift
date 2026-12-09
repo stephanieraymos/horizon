@@ -57,8 +57,14 @@ struct PackingTemplatesView: View {
                 TextField("Name (e.g. Beach)", text: $newName)
                 Button("Create") {
                     guard let fid = family.familyID else { return }
-                    Task { await store.createTemplate(familyID: fid, name: newName, icon: newIcon,
-                                                      createdBy: family.currentMember?.userID) }
+                    guard !newName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                    Task {
+                        // A failed create brings the prompt back with the name kept.
+                        if await store.createTemplate(familyID: fid, name: newName, icon: newIcon,
+                                                      createdBy: family.currentMember?.userID) == nil {
+                            creating = true
+                        }
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -104,8 +110,10 @@ struct TemplateDetailView: View {
                     onPick: { newCategory = $0.name })
                 Button("Add") {
                     Task {
-                        await store.addItem(templateID: template.id, item: newItem, category: newCategory.nilIfBlank)
-                        newItem = ""; newCategory = ""
+                        // A failed add keeps what she typed.
+                        if await store.addItem(templateID: template.id, item: newItem, category: newCategory.nilIfBlank) {
+                            newItem = ""; newCategory = ""
+                        }
                     }
                 }
                 .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -213,9 +221,9 @@ struct ApplyTemplateSheet: View {
         guard let template = selectedTemplate else { return }
         isApplying = true
         let items = templates.items(for: template.id).map { (item: $0.item, category: $0.category) }
-        await store.applyTemplate(items: items, to: Array(selectedMembers))
+        let added = await store.applyTemplate(items: items, to: Array(selectedMembers))
         isApplying = false
-        dismiss()
+        if added != nil { dismiss() }
     }
 }
 
@@ -262,9 +270,9 @@ struct SaveAsTemplateSheet: View {
     private func save() async {
         guard let fid = family.familyID else { return }
         isSaving = true
-        await templates.createTemplate(fromPacking: packing, familyID: fid, name: name,
-                                       icon: "suitcase.fill", createdBy: family.currentMember?.userID)
+        let saved = await templates.createTemplate(fromPacking: packing, familyID: fid, name: name,
+                                                   icon: "suitcase.fill", createdBy: family.currentMember?.userID)
         isSaving = false
-        dismiss()
+        if saved != nil { dismiss() }
     }
 }

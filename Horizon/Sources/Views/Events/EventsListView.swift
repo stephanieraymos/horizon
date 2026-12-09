@@ -87,11 +87,12 @@ struct EventsBoardView: View {
     // MARK: - Actions
 
     private func archive(_ trip: Trip) async {
+        // Archive first: a refused archive must not cost the plan its countdown.
+        guard await trips.setArchived(trip, true) else { return }
         await events.deleteForTrip(trip.id, keepingLinks: true)
-        await trips.setArchived(trip, true)
     }
     private func restore(_ trip: Trip) async {
-        await trips.setArchived(trip, false)
+        guard await trips.setArchived(trip, false) else { return }
         await events.syncCountdown(forTripID: trip.id, familyID: trip.familyID,
                                    name: trip.name, departDate: trip.departDate,
 startTime: trip.startTime,

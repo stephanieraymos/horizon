@@ -500,6 +500,8 @@ private struct ImageBlockView: View {
                         } else {
                             await store(data, name: u.lastPathComponent, type: utType?.preferredMIMEType)
                         }
+                    } else {
+                        errorText = "Couldn't read that file. Try a different one."
                     }
                 }
             }

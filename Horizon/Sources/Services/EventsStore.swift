@@ -194,6 +194,7 @@ final class EventsStore {
             return true
         } catch {
             self.error = error.localizedDescription
+            ActionErrors.shared.report("save the countdown", error)
             return false
         }
     }
@@ -298,18 +299,28 @@ final class EventsStore {
         }
     }
 
-    func delete(_ event: FamilyEvent) async {
+    @discardableResult
+    func delete(_ event: FamilyEvent) async -> Bool {
         do {
-            try await supabase
+            let rows: [PatchedRow] = try await supabase
                 .from("fam_events")
                 .delete()
                 .eq("id", value: event.id)
+                .select("id")
                 .execute()
+                .value
+            guard !rows.isEmpty else {
+                self.error = "Only a family admin can delete this countdown."
+                ActionErrors.shared.report("Couldn't delete the countdown. Only a family admin can delete it.")
+                return false
+            }
             flight.noteWrite()
             events.removeAll { $0.id == event.id }
+            return true
         } catch {
             self.error = error.localizedDescription
             ActionErrors.shared.report("delete the countdown", error)
+            return false
         }
     }
 
@@ -349,9 +360,15 @@ final class EventsStore {
         // Every row linked to the plan (query in case events aren't loaded).
         var linked = events.filter { $0.tripID == tripID }
         if linked.isEmpty {
-            let fetched: [FamilyEvent]? = try? await supabase.from("fam_events")
-                .select().eq("trip_id", value: tripID).limit(10).execute().value
-            linked = fetched ?? []
+            do {
+                linked = try await supabase.from("fam_events")
+                    .select().eq("trip_id", value: tripID).limit(10).execute().value
+            } catch {
+                // A failed read is not "no countdown yet": writing on it would
+                // make a second copy.
+                ActionErrors.shared.report("update the countdown", error)
+                return nil
+            }
         }
         let copy = linked.first(where: \.isPlanCopy)
 

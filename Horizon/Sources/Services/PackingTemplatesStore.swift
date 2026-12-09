@@ -113,9 +113,10 @@ final class PackingTemplatesStore {
 
     // MARK: - Item CRUD
 
-    func addItem(templateID: UUID, item: String, category: String?) async {
+    @discardableResult
+    func addItem(templateID: UUID, item: String, category: String?) async -> Bool {
         let trimmed = item.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         let sort = (itemsByTemplate[templateID]?.map(\.sort).max() ?? -1) + 1
         do {
             let row: PackingTemplateItem = try await supabase.from("fam_packing_template_items")
@@ -123,7 +124,8 @@ final class PackingTemplatesStore {
                 .select().single().execute().value
             flight.noteWrite()
             itemsByTemplate[templateID, default: []].append(row)
-        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("add the item", error) }
+            return true
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("add the item", error); return false }
     }
 
     func deleteItem(_ item: PackingTemplateItem) async {
@@ -155,7 +157,18 @@ final class PackingTemplatesStore {
             try await supabase.from("fam_packing_template_items").insert(rows).execute()
             flight.noteWrite()
             itemsByTemplate[template.id] = rows
-        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("save the template", error) }
+        } catch {
+            self.error = error.localizedDescription
+            ActionErrors.shared.report("save the template", error)
+            // Don't leave an empty template behind: her retry would make a second one.
+            if (try? await supabase.from("fam_packing_templates").delete()
+                .eq("id", value: template.id).execute()) != nil {
+                flight.noteWrite()
+                templates.removeAll { $0.id == template.id }
+                itemsByTemplate.removeValue(forKey: template.id)
+            }
+            return nil
+        }
         return template
     }
 }

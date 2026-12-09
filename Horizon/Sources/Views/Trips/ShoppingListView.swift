@@ -421,7 +421,12 @@ struct TripMoneyView: View {
         if updated.paidBy == nil { updated.paidBy = family.currentMember?.id }
         if updated.spentOn == nil { updated.spentOn = Date() }
         if save { updated.amount = Double(priceText.replacingOccurrences(of: ",", with: "")) ?? 0 }
-        Task { await store.saveExpense(updated, splits: store.splits(for: updated)) }
+        Task {
+            // A failed save brings the price prompt back with what she typed.
+            if await !store.saveExpense(updated, splits: store.splits(for: updated)), save {
+                pricingItem = item
+            }
+        }
     }
 
     /// Move a logged expense back to the shopping list, with an Undo toast.

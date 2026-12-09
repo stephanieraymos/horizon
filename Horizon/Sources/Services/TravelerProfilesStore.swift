@@ -50,16 +50,19 @@ final class TravelerProfilesStore {
         profiles.first { $0.memberID == memberID }
     }
 
-    func save(_ profile: TravelerProfile) async {
+    @discardableResult
+    func save(_ profile: TravelerProfile) async -> Bool {
         do {
             let saved: TravelerProfile = try await supabase.from("fam_traveler_profiles")
                 .upsert(profile, onConflict: "member_id").select().single().execute().value
             flight.noteWrite()
             if let i = profiles.firstIndex(where: { $0.memberID == saved.memberID }) { profiles[i] = saved }
             else { profiles.append(saved) }
+            return true
         } catch {
             self.error = error.localizedDescription
             ActionErrors.shared.report("save the travel documents", error)
+            return false
         }
     }
 }

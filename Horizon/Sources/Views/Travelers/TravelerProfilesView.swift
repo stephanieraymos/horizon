@@ -147,7 +147,7 @@ struct TravelerProfileEditView: View {
             knownTravelerNumber: knownTraveler.nilIfBlank,
             loyaltyPrograms: loyalty,
             notes: notes.nilIfBlank)
-        await store.save(profile)
-        dismiss()
+        // A failed save keeps the editor and its draft up (the store reports why).
+        if await store.save(profile) { dismiss() }
     }
 }

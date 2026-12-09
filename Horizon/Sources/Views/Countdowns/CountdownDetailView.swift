@@ -47,7 +47,6 @@ struct CountdownDetailView: View {
     @State private var confirmDelete = false
     @State private var photoItem: PhotosPickerItem?
     @State private var photoError: String?
-    @State private var saveError: String?
     @State private var showReframe = false
     /// Measured shape of the photo preview — which is the card's shape (same
     /// width, same height), so Reframe previews exactly what the card shows.
@@ -180,11 +179,9 @@ struct CountdownDetailView: View {
         .sheet(isPresented: $editingTime) {
             TimeOfDaySheet(title: "Time", current: current.eventTime) { t in
                 let id = current.id
-                Task {
-                    if !(await events.saveTime(eventID: id, time: t)) {
-                        saveError = events.error ?? "Couldn't save the time. Check your connection."
-                    }
-                }
+                if await events.saveTime(eventID: id, time: t) { return true }
+                ActionErrors.shared.report("Couldn't save the time. \(events.error ?? "Check your connection.")")
+                return false
             }
         }
         .sheet(isPresented: $showReframe) {
@@ -198,11 +195,9 @@ struct CountdownDetailView: View {
         .sheet(isPresented: $editingNote) {
             CountdownNoteSheet(title: "Note", current: current.description) { n in
                 let id = current.id
-                Task {
-                    if !(await events.saveNote(eventID: id, note: n)) {
-                        saveError = events.error ?? "Couldn't save the note. Check your connection."
-                    }
-                }
+                if await events.saveNote(eventID: id, note: n) { return true }
+                ActionErrors.shared.report("Couldn't save the note. \(events.error ?? "Check your connection.")")
+                return false
             }
         }
         // Deleted from the editor: pop once the sheet has finished closing — a pop
@@ -246,10 +241,6 @@ struct CountdownDetailView: View {
             get: { photoError != nil }, set: { if !$0 { photoError = nil } })) {
             Button("OK", role: .cancel) { photoError = nil }
         } message: { Text(photoError ?? "") }
-        .alert("Couldn't save", isPresented: Binding(
-            get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
-            Button("OK", role: .cancel) { saveError = nil }
-        } message: { Text(saveError ?? "") }
     }
 
     /// With a photo: the photo, with Change (a PhotosPicker) and Remove (a
@@ -273,7 +264,11 @@ struct CountdownDetailView: View {
                     if canEdit {
                         HStack {
                             Button {
-                                Task { await events.saveCover(eventID: current.id, path: nil) }
+                                Task {
+                                    if !(await events.saveCover(eventID: current.id, path: nil)) {
+                                        ActionErrors.shared.report("Couldn't remove the photo. \(events.error ?? "Check your connection.")")
+                                    }
+                                }
                             } label: {
                                 Label("Remove", systemImage: "trash")
                                     .font(.caption2.weight(.semibold))

@@ -68,12 +68,14 @@ struct LiveCountdown: View {
 struct TimeOfDaySheet: View {
     let title: String
     let current: String?
-    let onSave: (String?) -> Void
+    /// False keeps the sheet and the picked time up (the caller reports why).
+    let onSave: (String?) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
     @State private var time: Date
 
-    init(title: String, current: String?, onSave: @escaping (String?) -> Void) {
+    init(title: String, current: String?, onSave: @escaping (String?) async -> Bool) {
         self.title = title
         self.current = current
         self.onSave = onSave
@@ -94,8 +96,9 @@ struct TimeOfDaySheet: View {
                 if current != nil {
                     Section {
                         Button("Remove time (all day)", role: .destructive) {
-                            onSave(nil); dismiss()
+                            commit(nil)
                         }
+                        .disabled(isSaving)
                     }
                 }
             }
@@ -104,11 +107,21 @@ struct TimeOfDaySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark") { onSave(TimeOfDay.string(from: time)); dismiss() }.horizonToolbarLabel()
+                    Button("Save", systemImage: "checkmark") { commit(TimeOfDay.string(from: time)) }.horizonToolbarLabel()
+                        .disabled(isSaving)
                 }
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func commit(_ value: String?) {
+        isSaving = true
+        Task {
+            let ok = await onSave(value)
+            isSaving = false
+            if ok { dismiss() }
+        }
     }
 }
 
@@ -116,13 +129,14 @@ struct TimeOfDaySheet: View {
 struct CountdownNoteSheet: View {
     let title: String
     let current: String?
-    let onSave: (String?) -> Void
+    let onSave: (String?) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
     @State private var text: String
     @FocusState private var focused: Bool
 
-    init(title: String, current: String?, onSave: @escaping (String?) -> Void) {
+    init(title: String, current: String?, onSave: @escaping (String?) async -> Bool) {
         self.title = title
         self.current = current
         self.onSave = onSave
@@ -144,7 +158,15 @@ struct CountdownNoteSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark") { onSave(text); dismiss() }.horizonToolbarLabel()
+                    Button("Save", systemImage: "checkmark") {
+                        isSaving = true
+                        Task {
+                            let ok = await onSave(text)
+                            isSaving = false
+                            if ok { dismiss() }
+                        }
+                    }.horizonToolbarLabel()
+                        .disabled(isSaving)
                 }
             }
             .onAppear { focused = true }

@@ -33,7 +33,6 @@ struct TripDetailView: View {
     @State private var showCapture = false
     @State private var bannerAspect: CGFloat?
     @State private var editingStartTime = false
-    @State private var saveError: String?
 
     init(trip: Trip, editsAboveShell: Bool = false) {
         self.trip = trip
@@ -267,22 +266,17 @@ struct TripDetailView: View {
         .sheet(isPresented: $editingStartTime) {
             TimeOfDaySheet(title: "Start time", current: current.startTime) { t in
                 let plan = current
-                Task {
-                    if await trips.saveStartTime(tripID: plan.id, time: t) {
-                        // Keep the hidden calendar copy's time in step.
-                        await events.syncCountdown(forTripID: plan.id, familyID: plan.familyID,
-                                                   name: plan.name, departDate: plan.departDate,
-                                                   startTime: t, createdBy: family.currentMember?.userID)
-                    } else {
-                        saveError = trips.errorMessage ?? "Couldn't save the start time. Check your connection."
-                    }
+                guard await trips.saveStartTime(tripID: plan.id, time: t) else {
+                    ActionErrors.shared.report("Couldn't save the start time. \(trips.errorMessage ?? "")")
+                    return false
                 }
+                // Keep the hidden calendar copy's time in step.
+                await events.syncCountdown(forTripID: plan.id, familyID: plan.familyID,
+                                           name: plan.name, departDate: plan.departDate,
+                                           startTime: t, createdBy: family.currentMember?.userID)
+                return true
             }
         }
-        .alert("Couldn't save", isPresented: Binding(
-            get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
-            Button("OK", role: .cancel) { saveError = nil }
-        } message: { Text(saveError ?? "") }
         .sheet(isPresented: $showPasteReservation) {
             PasteReservationSheet(familyID: current.familyID, tripID: current.id, onReview: { parsed in
                 // Let the paste sheet finish dismissing before presenting the editor.
@@ -291,12 +285,17 @@ struct TripDetailView: View {
                     editingReservation = parsed
                 }
             }, onImportMany: { list in
-                Task { for r in list { await detail.saveReservation(r) } }
+                var failed: [Reservation] = []
+                for r in list where await !detail.saveReservation(r) { failed.append(r) }
+                return failed
             })
         }
         .confirmationDialog("Delete this \(current.kind.label.lowercased())?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete \(current.kind.label)", role: .destructive) {
-                Task { await events.deleteForTrip(current.id); await trips.delete(current); dismiss() }
+                Task {
+                    await events.deleteForTrip(current.id)
+                    if await trips.delete(current) { dismiss() }
+                }
             }
         }
         .alert(calendarIsError ? "Couldn't add to Calendar" : "Added to Calendar",
@@ -308,13 +307,14 @@ struct TripDetailView: View {
 
     /// "Not going": archive the trip and drop its countdown.
     private func archive() async {
+        // Archive first: a refused archive must not cost the plan its countdown.
+        guard await trips.setArchived(current, true) else { return }
         await events.deleteForTrip(current.id, keepingLinks: true)
-        await trips.setArchived(current, true)
         dismiss()
     }
 
     private func restore() async {
-        await trips.setArchived(current, false)
+        guard await trips.setArchived(current, false) else { return }
         // Rebuild the countdown for a dated trip.
         await events.syncCountdown(forTripID: current.id, familyID: current.familyID,
                                    name: current.name, departDate: current.departDate,
@@ -650,7 +650,7 @@ startTime: current.startTime,
                         status: .planning, budget: current.budget, placeID: current.placeID)
         // Nights-or-days travels with the copy: next year's festival is a festival.
         copy.overnight = current.overnight
-        await trips.save(copy)
+        guard await trips.save(copy) else { return }
         await detail.copyReusableItems(to: copy.id)
         dismiss()
     }

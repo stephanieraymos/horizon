@@ -379,11 +379,18 @@ final class TripDetailStore {
 
     // MARK: Reservations
 
-    func saveReservation(_ r: Reservation) async {
+    /// True when the reservation row itself saved, so its editor may close. The
+    /// itinerary mirror that follows reports its own failure.
+    @discardableResult
+    func saveReservation(_ r: Reservation) async -> Bool {
         do {
             try await supabase.from("fam_reservations").upsert(r).execute()
-            await syncReservationToItinerary(r)   // mirrors check-in/out; reloads
-        } catch { failed("save the reservation", error) }
+        } catch {
+            failed("save the reservation", error)
+            return false
+        }
+        await syncReservationToItinerary(r)   // mirrors check-in/out; reloads
+        return true
     }
 
     /// The expense category that best matches a reservation type.
@@ -597,7 +604,8 @@ final class TripDetailStore {
     /// day row if needed, reusing an existing one otherwise — so we never spawn
     /// duplicate day rows). If the activity moved to a new date, it's removed from
     /// its old row (deleting that row if it's now empty).
-    func upsertActivity(_ activity: ItineraryActivity, onDate date: Date, fromDayID: UUID?) async {
+    @discardableResult
+    func upsertActivity(_ activity: ItineraryActivity, onDate date: Date, fromDayID: UUID?) async -> Bool {
         let cal = Calendar.current
         var days = itinerary
         var affected = Set<UUID>()
@@ -622,11 +630,12 @@ final class TripDetailStore {
             days.append(day)
             affected.insert(day.id)
         }
-        await persist(days: days, affected: affected)
+        return await persist(days: days, affected: affected)
     }
 
-    func deleteActivity(id: UUID, fromDayID: UUID) async {
-        guard let i = itinerary.firstIndex(where: { $0.id == fromDayID }) else { return }
+    @discardableResult
+    func deleteActivity(id: UUID, fromDayID: UUID) async -> Bool {
+        guard let i = itinerary.firstIndex(where: { $0.id == fromDayID }) else { return true }
         // Remove any expense mirrored from this activity's cost. The activity is
         // removed either way (the itinerary is not expense-gated); if the expense
         // delete is refused (someone else logged it, horizon#7) or fails, say so,
@@ -642,7 +651,7 @@ final class TripDetailStore {
         }
         var days = itinerary
         days[i].activities.removeAll { $0.id == id }
-        await persist(days: days, affected: [days[i].id])
+        return await persist(days: days, affected: [days[i].id])
     }
 
     /// Mirrors an itinerary activity's cost into the expense ledger (category
@@ -663,14 +672,19 @@ final class TripDetailStore {
     }
 
     /// Upserts affected non-empty day rows, deletes emptied ones, then reloads.
-    private func persist(days: [ItineraryDay], affected: Set<UUID>) async {
+    private func persist(days: [ItineraryDay], affected: Set<UUID>) async -> Bool {
         let upserts = days.filter { affected.contains($0.id) && !$0.activities.isEmpty }
         let deletes = days.filter { affected.contains($0.id) && $0.activities.isEmpty }
         do {
             if !upserts.isEmpty { try await supabase.from("fam_trip_itinerary").upsert(upserts).execute() }
             for d in deletes { try await supabase.from("fam_trip_itinerary").delete().eq("id", value: d.id).execute() }
-        } catch { failed("update the itinerary", error) }
+        } catch {
+            failed("update the itinerary", error)
+            await load(joining: false)
+            return false
+        }
         await load(joining: false)
+        return true
     }
 
     // MARK: Packing
@@ -766,10 +780,10 @@ final class TripDetailStore {
 
     /// Applies a template's items to this trip for each member in `memberIDs`,
     /// skipping items a member already has (case-insensitive name match). Returns
-    /// the number of rows added.
+    /// the number of rows added, or nil when the insert failed.
     @discardableResult
     func applyTemplate(items templateItems: [(item: String, category: String?)],
-                       to memberIDs: [UUID]) async -> Int {
+                       to memberIDs: [UUID]) async -> Int? {
         guard !templateItems.isEmpty, !memberIDs.isEmpty else { return 0 }
         var rows: [PackingItem] = []
         for memberID in memberIDs {
@@ -784,7 +798,7 @@ final class TripDetailStore {
             requestPackingTasks(for: rows.map(\.id))
             await load(joining: false)
             return rows.count
-        } catch { failed("add the template items", error); return 0 }
+        } catch { failed("add the template items", error); return nil }
     }
 
     // MARK: Expenses + splits

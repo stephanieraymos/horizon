@@ -91,6 +91,7 @@ final class DateNightsStore {
             return true
         } catch {
             self.error = error.localizedDescription
+            ActionErrors.shared.report("save the date", error)
             return false
         }
     }

@@ -88,8 +88,14 @@ enum PerfProbe {
     /// session whose delegate counts each finished task by method and path.
     /// supabase-swift's async `data(for:)` still reports metrics to the
     /// session's delegate, so every PostgREST, Storage and Auth request lands here.
-    nonisolated static let session: URLSession = URLSession(
-        configuration: .default, delegate: RequestCounter(), delegateQueue: nil)
+    nonisolated static let session: URLSession = makeSession()
+
+    private nonisolated static func makeSession() -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        // Inert unless a unit test installs a handler (RequestStub).
+        configuration.protocolClasses = [RequestStub.self] + (configuration.protocolClasses ?? [])
+        return URLSession(configuration: configuration, delegate: RequestCounter(), delegateQueue: nil)
+    }
 
     private final class RequestCounter: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask,
@@ -99,5 +105,35 @@ enum PerfProbe {
             Task { @MainActor in PerfProbe.hit(label) }
         }
     }
+}
+
+/// Test seam: answers the Supabase client's requests in unit tests, so a store's
+/// real failure path runs with no network and no database (horizon#2).
+final class RequestStub: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) -> (status: Int, body: String)
+    private static let box = OSAllocatedUnfairLock<Handler?>(initialState: nil)
+
+    static var handler: Handler? {
+        get { box.withLock { $0 } }
+        set { box.withLock { $0 = newValue } }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { handler != nil }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler, let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        let answer = handler(request)
+        let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 #endif

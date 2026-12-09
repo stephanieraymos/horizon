@@ -201,9 +201,12 @@ struct ReservationEditView: View {
         uploadingShots = true
         defer { uploadingShots = false; screenshotItems = [] }
         // Save the reservation first so the screenshot's reservation_id is valid.
-        await detail.saveReservation(draft)
+        guard await detail.saveReservation(draft) else { return }
         for item in items {
-            guard let jpeg = await item.loadUploadJPEG() else { continue }
+            guard let jpeg = await item.loadUploadJPEG() else {
+                ActionErrors.shared.report("Couldn't read a photo. If it's stored in iCloud, open it in Photos once, then try again.")
+                continue
+            }
             await detail.addDocument(familyID: fid, data: jpeg, fileName: "confirmation.jpg",
                                      contentType: "image/jpeg", kind: .screenshot,
                                      reservationID: draft.id, createdBy: family.currentMember?.userID)
@@ -247,7 +250,8 @@ struct ReservationEditView: View {
         draft.endAt = hasEnd ? endAt : nil
         let cents = Double(costText.replacingOccurrences(of: ",", with: "")).map { Int(($0 * 100).rounded()) }
         draft.costCents = cents
-        await detail.saveReservation(draft)
+        // A failed save keeps the editor and its draft up (the store reports why).
+        guard await detail.saveReservation(draft) else { isSaving = false; return }
         await detail.syncReservationExpense(draft, log: logExpense, payer: family.currentMember?.id)
         dismiss()
     }

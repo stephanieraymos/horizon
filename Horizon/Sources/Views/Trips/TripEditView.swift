@@ -195,14 +195,18 @@ struct TripEditView: View {
         draft.travelers = travelers.isEmpty ? nil : travelers
         draft.budget = Double(budgetText.filter(\.isNumber))
         if draft.createdBy == nil { draft.createdBy = family.currentMember?.id }
-        await trips.save(draft)
+        // A failed save keeps the editor and its draft up (the store reports why).
+        guard await trips.save(draft) else { return }
         // Only when it changed: a single-column patch (explicit null to clear).
         // No dates means no start time either.
         let newStart = (hasDates && hasStartTime) ? TimeOfDay.string(from: startTime) : nil
         let oldStart = TimeOfDay.components(draft.startTime)
             .map { String(format: "%02d:%02d:00", $0.hour ?? 0, $0.minute ?? 0) }
         if newStart != oldStart {
-            await trips.saveStartTime(tripID: draft.id, time: newStart)
+            guard await trips.saveStartTime(tripID: draft.id, time: newStart) else {
+                ActionErrors.shared.report("Couldn't save the start time. \(trips.errorMessage ?? "")")
+                return
+            }
         }
         // A dated trip automatically gets (and keeps in sync) a linked countdown.
         await events.syncCountdown(forTripID: draft.id, familyID: draft.familyID,

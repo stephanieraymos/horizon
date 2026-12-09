@@ -104,6 +104,11 @@ final class TripsStore {
         ActionErrors.shared.report(action, error)
     }
 
+    private func refused(_ message: String) {
+        errorMessage = message
+        ActionErrors.shared.report(message)
+    }
+
     /// Trips ordered by depart date; surfaces its error (the primary table).
     private func fetchTrips() async -> Result<[Trip], Error> {
         do {
@@ -239,7 +244,9 @@ final class TripsStore {
         } catch {
             // A concurrent insert may have raced us to the unique index — refetch.
             await load(joining: false)
-            return store(named: trimmed)
+            if let raced = store(named: trimmed) { return raced }
+            failed("add the store", error)
+            return nil
         }
     }
 
@@ -313,7 +320,7 @@ final class TripsStore {
             flight.noteWrite()
             places.append(row); places.sort { $0.name < $1.name }
             return row
-        } catch { return nil }
+        } catch { failed("save the place", error); return nil }
     }
 
     /// Inserts a place and returns it (for inline "add new" in location pickers).
@@ -330,7 +337,7 @@ final class TripsStore {
             flight.noteWrite()
             places.append(row); places.sort { $0.name < $1.name }
             return row
-        } catch { return nil }
+        } catch { failed("add the place", error); return nil }
     }
 
 
@@ -356,13 +363,19 @@ final class TripsStore {
     }
 
     /// Marks a trip "not going" (or restores it). Persists just the flag.
-    func setArchived(_ trip: Trip, _ archived: Bool) async {
+    @discardableResult
+    func setArchived(_ trip: Trip, _ archived: Bool) async -> Bool {
         struct P: Encodable { let archived: Bool }
+        struct IDRow: Decodable { let id: UUID }
         do {
-            try await supabase.from("fam_trips").update(P(archived: archived)).eq("id", value: trip.id).execute()
+            // A filtered-out write is a silent success with no row (horizon#2).
+            let rows: [IDRow] = try await supabase.from("fam_trips").update(P(archived: archived))
+                .eq("id", value: trip.id).select("id").execute().value
+            guard !rows.isEmpty else { refused("Couldn't update the plan. Only a family admin can change it."); return false }
             flight.noteWrite()
             if let i = trips.firstIndex(where: { $0.id == trip.id }) { trips[i].archived = archived }
-        } catch { failed("update the plan", error) }
+            return true
+        } catch { failed("update the plan", error); return false }
     }
 
     var wishlistDestinations: [Destination] {
@@ -601,13 +614,19 @@ final class TripsStore {
         } catch { failed("set the cover photo", error) }
     }
 
-    func delete(_ trip: Trip) async {
+    @discardableResult
+    func delete(_ trip: Trip) async -> Bool {
+        struct IDRow: Decodable { let id: UUID }
         do {
-            try await supabase.from("fam_trips").delete().eq("id", value: trip.id).execute()
+            let rows: [IDRow] = try await supabase.from("fam_trips").delete()
+                .eq("id", value: trip.id).select("id").execute().value
+            guard !rows.isEmpty else { refused("Couldn't delete the plan. Only a family admin can delete it."); return false }
             flight.noteWrite()
             trips.removeAll { $0.id == trip.id }
+            return true
         } catch {
             failed("delete the plan", error)
+            return false
         }
     }
 

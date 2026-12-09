@@ -78,6 +78,7 @@ final class MoodBoardStore {
                 .select()
                 .eq("album_id", value: albumID)
                 .order("created_at", ascending: false)
+                .limit(TripsStore.rowLimit)
                 .execute()
                 .value
             photos = rows.flatMap { mem in
@@ -94,15 +95,21 @@ final class MoodBoardStore {
     // MARK: - Add
 
     /// Uploads JPEGs (each as its own memory row) tagged + attributed to the
-    /// uploader. Returns the number successfully added.
+    /// uploader. Returns the payloads that did NOT upload (empty on success), so
+    /// the upload sheet can stay open and retry only those.
     @discardableResult
     func addPhotos(_ jpegPayloads: [Data], tag: String?, caption: String?,
-                   familyID: UUID, addedBy: UUID?) async -> Int {
-        guard let albumID = album?.id, !jpegPayloads.isEmpty else { return 0 }
+                   familyID: UUID, addedBy: UUID?) async -> [Data] {
+        guard !jpegPayloads.isEmpty else { return [] }
+        guard let albumID = album?.id else {
+            ActionErrors.shared.report("Couldn't upload the photos. The mood board hasn't loaded yet.")
+            return jpegPayloads
+        }
         isUploading = true
         defer { isUploading = false }
         let bucket = supabase.storage.from(bucketID)
-        var added = 0
+        var failed: [Data] = []
+        var failure: Error?
 
         for data in jpegPayloads {
             let memoryID = UUID()
@@ -125,7 +132,6 @@ final class MoodBoardStore {
                               addedBy: saved.addedBy, memoryID: saved.id, caption: saved.caption)
                 }
                 photos.insert(contentsOf: items, at: 0)
-                added += 1
 
                 // Promote first photo to album cover if none set yet.
                 if var a = album, a.coverPhotoURL == nil {
@@ -136,27 +142,40 @@ final class MoodBoardStore {
                     }
                 }
             } catch {
-                self.error = "Photo upload failed: \(error.localizedDescription)"
+                failed.append(data)
+                failure = error
             }
         }
-        return added
+        if let failure {
+            ActionErrors.shared.report("upload \(failed.count) of \(jpegPayloads.count) photos", failure)
+        }
+        return failed
     }
 
     // MARK: - Delete
 
     /// Deletes the memory row backing a photo and best-effort removes its
-    /// storage objects.
-    func delete(_ photo: MoodPhoto) async {
+    /// storage objects. False when the row stayed, so the viewer stays open.
+    @discardableResult
+    func delete(_ photo: MoodPhoto) async -> Bool {
+        struct IDRow: Decodable { let id: UUID }
         do {
-            try await supabase.from("fam_memories").delete().eq("id", value: photo.memoryID).execute()
+            let rows: [IDRow] = try await supabase.from("fam_memories").delete()
+                .eq("id", value: photo.memoryID).select("id").execute().value
+            guard !rows.isEmpty else {
+                ActionErrors.shared.report("Couldn't delete the photo. You may not have permission to delete it.")
+                return false
+            }
             photos.removeAll { $0.memoryID == photo.memoryID }
             for p in [photo] {
                 if let path = storagePath(from: p.url) {
                     _ = try? await supabase.storage.from(bucketID).remove(paths: [path])
                 }
             }
+            return true
         } catch {
-            self.error = error.localizedDescription
+            ActionErrors.shared.report("delete the photo", error)
+            return false
         }
     }
 

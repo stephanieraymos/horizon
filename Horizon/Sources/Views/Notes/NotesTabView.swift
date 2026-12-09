@@ -179,7 +179,8 @@ struct TravelNoteEditorView: View {
         draft.tags = tagsText.split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if draft.createdBy == nil { draft.createdBy = family.currentMember?.id }
-        await store.save(draft)
+        // A failed save keeps the editor and its draft up (the store reports why).
+        guard await store.save(draft) else { return }
         if embedded { onClose?() } else { dismiss() }
     }
 }

@@ -82,7 +82,10 @@ struct TripDocumentsSection: View {
         // Downscale + re-encode first: the raw picker bytes are full-res HEIC, which
         // we were storing under a .jpg name and image/jpeg content type (wrong type
         // on the object, and megabytes of Storage egress on every thumbnail load).
-        guard let data = await item.loadUploadJPEG() else { return }
+        guard let data = await item.loadUploadJPEG() else {
+            ActionErrors.shared.report("Couldn't read that photo. If it's stored in iCloud, open it in Photos once, then try again.")
+            return
+        }
         let name = "photo-\(Int(Date().timeIntervalSince1970)).jpg"
         await store.addDocument(familyID: familyID, data: data, fileName: name,
                                 contentType: "image/jpeg", kind: .screenshot,
@@ -93,7 +96,11 @@ struct TripDocumentsSection: View {
         uploading = true; defer { uploading = false }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let raw = try? Data(contentsOf: url) else { return }
+        let raw: Data
+        do { raw = try Data(contentsOf: url) } catch {
+            ActionErrors.shared.report("read that file", error)
+            return
+        }
         let type = UTType(filenameExtension: url.pathExtension)
         var data = raw
         var fileName = url.lastPathComponent

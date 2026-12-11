@@ -118,11 +118,27 @@ final class StoredSessionWatch {
     /// lands is applied by the kit (`tokenRefreshed`) and shows the app; a refresh token
     /// the server rejects makes the SDK delete the session and shows sign-in; anything
     /// else waits.
+    ///
+    /// Not `auth.validate()`: the kit only expires a session it has applied, so a refresh
+    /// the server refuses outside the SDK's own list (`bad_jwt`, an `invalid_grant` body)
+    /// came back `.valid` and this screen retried it every 10 s for good. That refusal is
+    /// dropped here, as the old `AuthStore` did.
     func retry() async {
         guard storedSessionUnavailable else { return }
-        _ = await auth.validate()
-        guard storedSessionUnavailable else { return }   // signed in or out meanwhile
-        if supabase.auth.currentSession == nil { launchSessionUnusable = false }
+        do {
+            _ = try await supabase.auth.session
+        } catch {
+            guard storedSessionUnavailable else { return }   // signed in or out meanwhile
+            if SessionRules.isDeadSessionResponse(error) {
+                horizonBiometric.dismissOffer()
+                horizonBiometric.message = nil
+                try? await supabase.auth.signOut(scope: .local)
+                launchSessionUnusable = false
+                auth.errorMessage = HorizonAuth.expiredMessage
+            } else if supabase.auth.currentSession == nil {
+                launchSessionUnusable = false
+            }
+        }
     }
 
     /// The offline screen's way out. `AuthSession.signOut()` needs a session it has applied,

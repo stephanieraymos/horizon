@@ -1,5 +1,6 @@
 import XCTest
 import Supabase
+import SupabaseSessionKit
 @testable import Horizon
 
 /// horizon#2: single-flight loads, freshness stamped only on success, account-change
@@ -194,10 +195,10 @@ final class LoadReliabilityTests: XCTestCase {
     // MARK: Session classification
 
     func testPermissionDeniedIsRecognised() {
-        XCTAssertTrue(AuthStore.isPermissionDenied(PostgrestError(code: "42501", message: "permission denied for table fam_trips")))
-        XCTAssertTrue(AuthStore.isPermissionDenied(PostgrestError(message: "Permission denied for table fam_events")))
-        XCTAssertFalse(AuthStore.isPermissionDenied(PostgrestError(code: "PGRST116", message: "no rows")))
-        XCTAssertFalse(AuthStore.isPermissionDenied(URLError(.timedOut)))
+        XCTAssertTrue(SessionRules.isPermissionDenied(PostgrestError(code: "42501", message: "permission denied for table fam_trips")))
+        XCTAssertTrue(SessionRules.isPermissionDenied(PostgrestError(message: "Permission denied for table fam_events")))
+        XCTAssertFalse(SessionRules.isPermissionDenied(PostgrestError(code: "PGRST116", message: "no rows")))
+        XCTAssertFalse(SessionRules.isPermissionDenied(URLError(.timedOut)))
     }
 
     func testDeadSessionIsOnlyAnAuthRefusal() {
@@ -206,11 +207,11 @@ final class LoadReliabilityTests: XCTestCase {
             .api(message: "x", errorCode: ErrorCode(code), underlyingData: Data(),
                  underlyingResponse: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
-        XCTAssertTrue(AuthStore.isDeadSessionResponse(api(400, "refresh_token_not_found")))
-        XCTAssertTrue(AuthStore.isDeadSessionResponse(api(403, "session_not_found")))
-        XCTAssertFalse(AuthStore.isDeadSessionResponse(api(500, "refresh_token_not_found")), "a server error is not a dead session")
-        XCTAssertFalse(AuthStore.isDeadSessionResponse(api(400, "validation_failed")))
-        XCTAssertFalse(AuthStore.isDeadSessionResponse(URLError(.notConnectedToInternet)), "offline keeps the session")
+        XCTAssertTrue(SessionRules.isDeadSessionResponse(api(400, "refresh_token_not_found")))
+        XCTAssertTrue(SessionRules.isDeadSessionResponse(api(403, "session_not_found")))
+        XCTAssertFalse(SessionRules.isDeadSessionResponse(api(500, "refresh_token_not_found")), "a server error is not a dead session")
+        XCTAssertFalse(SessionRules.isDeadSessionResponse(api(400, "validation_failed")))
+        XCTAssertFalse(SessionRules.isDeadSessionResponse(URLError(.notConnectedToInternet)), "offline keeps the session")
     }
 
     // MARK: TripDetailStore post-write reload (horizon#2 review)

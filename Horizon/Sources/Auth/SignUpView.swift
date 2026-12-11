@@ -1,7 +1,8 @@
 import SwiftUI
+import SupabaseSessionKit
 
 struct SignUpView: View {
-    @Environment(AuthStore.self) private var authStore
+    @Environment(AuthSession.self) private var auth
     @Environment(\.dismiss) private var dismiss
     @State private var email    = ""
     @State private var password = ""
@@ -46,7 +47,7 @@ struct SignUpView: View {
                     }
                 }
 
-                if let error = authStore.error {
+                if let error = auth.errorMessage {
                     Section {
                         Label {
                             VStack(alignment: .leading, spacing: 4) {
@@ -70,7 +71,7 @@ struct SignUpView: View {
                     Button("Create Account") {
                         Task { await submit() }
                     }
-                    .disabled(!canSubmit || authStore.isLoading)
+                    .disabled(!canSubmit || auth.isBusy)
                 }
             }
             .navigationTitle("Create Account")
@@ -79,20 +80,16 @@ struct SignUpView: View {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel()
                 }
             }
-            .overlay { if authStore.isLoading { ProgressView() } }
+            .overlay { if auth.isBusy { ProgressView() } }
         }
     }
 
     private func submit() async {
         showConfirmationNotice = false
-        await authStore.signUp(email: email, password: password)
-
-        if authStore.error != nil { return }
-
-        if authStore.isSignedIn {
-            dismiss()
-        } else {
-            showConfirmationNotice = true
+        switch await auth.signUp(email: email, password: password) {
+        case .failed:       return
+        case .signedIn:     dismiss()
+        case .confirmEmail: showConfirmationNotice = true
         }
     }
 
@@ -105,6 +102,7 @@ struct SignUpView: View {
         let lower = message.lowercased()
         return lower.contains("already registered") ||
                lower.contains("already exists") ||
-               lower.contains("user already")
+               lower.contains("user already") ||
+               lower.contains("already an account")   // SessionRules' wording
     }
 }

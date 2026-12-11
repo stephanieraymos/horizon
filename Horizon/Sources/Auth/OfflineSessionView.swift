@@ -3,7 +3,7 @@ import SwiftUI
 /// Signed in, but the expired token can't be refreshed yet (horizon#16). Retries while on
 /// screen and on return to the foreground; success swaps in the app.
 struct OfflineSessionView: View {
-    @Environment(AuthStore.self) private var authStore
+    @Environment(StoredSessionWatch.self) private var storedSession
     @Environment(\.scenePhase) private var scenePhase
     @State private var retrying = false
 
@@ -18,7 +18,7 @@ struct OfflineSessionView: View {
                 .tint(Theme.Colors.brand)
                 .disabled(retrying)
             // The way out if the session never comes back.
-            Button("Sign Out") { Task { await authStore.signOut() } }
+            Button("Sign Out") { Task { await storedSession.signOut() } }
         }
         .task {
             while !Task.isCancelled {
@@ -35,7 +35,7 @@ struct OfflineSessionView: View {
     private func retry() async {
         guard !retrying else { return }
         retrying = true
-        await authStore.retryStoredSession()
+        await storedSession.retry()
         retrying = false
     }
 }

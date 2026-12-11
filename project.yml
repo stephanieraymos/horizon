@@ -87,6 +87,8 @@ targets:
         product: DuoKit
       - package: SupabaseSessionKit
         product: BiometricAuth
+      - package: SupabaseSessionKit
+        product: SupabaseSessionKit
       # iOS only: a Catalyst app can't embed an iOS widget appex, and the Mac
       # export (ExportOptions-mac.plist) has a profile for the app alone.
       - target: HorizonWidget

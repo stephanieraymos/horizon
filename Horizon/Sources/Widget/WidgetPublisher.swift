@@ -3,11 +3,11 @@ import SwiftUI
 /// What an account-scoped publisher (the widget snapshot, the Spotlight index)
 /// may do right now. Pure, so the cold-launch rule is unit-tested.
 ///
-/// Until the stored session has been read at launch (`AuthStore.authResolved`)
+/// Until the stored session has been read at launch (`StoredSessionWatch.authResolved`)
 /// "no session" means "not known yet", not "signed out": clearing then wiped the
 /// widget and Spotlight on every cold launch. Only a resolved, signed-out state
 /// clears. A stored session the launch could not refresh (offline,
-/// `AuthStore.storedSessionUnavailable`) is not signed out either: keep what is there.
+/// `StoredSessionWatch.storedSessionUnavailable`) is not signed out either: keep what is there.
 enum AccountPublishGate: Equatable {
     case clear, wait, publish
 
@@ -31,9 +31,9 @@ enum AccountPublishGate: Equatable {
 struct WidgetPublisher: View {
     /// False while signed out (RootView's `showsApp`).
     let isShowingAccount: Bool
-    /// False until the launch read of the stored session (`AuthStore.authResolved`).
+    /// False until the launch read of the stored session (`StoredSessionWatch.authResolved`).
     let authResolved: Bool
-    /// A stored session the launch could not refresh (`AuthStore.storedSessionUnavailable`).
+    /// A stored session the launch could not refresh (`StoredSessionWatch.storedSessionUnavailable`).
     let sessionUnavailable: Bool
 
     @Environment(FamilyStore.self) private var family

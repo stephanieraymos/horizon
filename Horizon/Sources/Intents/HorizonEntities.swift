@@ -1,6 +1,7 @@
 import AppIntents
 import CoreSpotlight
 import Foundation
+import SupabaseSessionKit
 
 /// The app's own stores, reachable from App Intents (horizon#6). Intents run in
 /// the app process, so they read and write through the same `TripsStore` /
@@ -8,7 +9,8 @@ import Foundation
 /// `HorizonApp.init`.
 @MainActor
 enum IntentStores {
-    static var auth: AuthStore?
+    static var auth: AuthSession?
+    static var storedSession: StoredSessionWatch?
     static var trips: TripsStore?
     static var family: FamilyStore?
     static var deepLink: DeepLinkRouter?
@@ -19,11 +21,11 @@ enum IntentStores {
     /// session; offline (including a stored session the launch could not
     /// refresh) or a failed family/trips load is `.loadFailed`.
     static func loadedTrips() async throws -> [Trip] {
-        guard let auth, let trips, let family else { throw HorizonIntentError.notReady }
-        let resolved = await auth.waitUntilResolved()
-        var check: AuthStore.SessionCheck?
-        if resolved && auth.isSignedIn { check = await auth.validateSession() }
-        switch IntentLogic.sessionGate(resolved: resolved, sessionUnavailable: auth.storedSessionUnavailable,
+        guard let auth, let storedSession, let trips, let family else { throw HorizonIntentError.notReady }
+        let resolved = await storedSession.waitUntilResolved()
+        var check: SessionCheck?
+        if resolved && auth.isSignedIn { check = await auth.validate() }
+        switch IntentLogic.sessionGate(resolved: resolved, sessionUnavailable: storedSession.storedSessionUnavailable,
                                        signedIn: auth.isSignedIn, sessionDead: check == .dead) {
         case .notReady:    throw HorizonIntentError.notReady
         case .signedOut:   throw HorizonIntentError.signedOut
@@ -33,8 +35,9 @@ enum IntentStores {
         await family.refreshIfStale()
         await trips.refreshIfStale()
         let denied = [family.lastLoadFailure, trips.lastLoadFailure]
-            .contains { $0.map(AuthStore.isPermissionDenied) ?? false }
-        if denied, await auth.recoverFromPermissionDenied() {
+            .compactMap { $0 }
+            .first { SessionRules.isPermissionDenied($0) }
+        if let denied, await auth.recoverFromPermissionDenied(denied) {
             await family.load(joining: false)
             await trips.load(joining: false)
         }

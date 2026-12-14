@@ -211,9 +211,10 @@ Carousel writes the full RichBlocks format into the same column. Traps:
   3fcb9d7), DETERMINISTICALLY: the save guard compares whole blocks, ids included, so a
   random re-id would make every save a false conflict. Non-UUID ids are still re-id'd
   randomly in `ContentBlock` decode, which has exactly that effect for such a document.
-- **An alert whose buttons need state uses `alert(..., presenting:)`.** The
-  `isPresented` setter clears the state before the button action runs, so a button
-  reading `@State` sees nil and does nothing.
+- **An alert whose buttons need state uses `alert(_:item:)` / `confirmationDialog(_:item:)`**
+  (back-deploys to iOS 15; no Equatable/Identifiable needed). Buttons and messages must use
+  the item passed to the closure, never the `@State`: the dismissal clears it before the
+  button runs, so a button reading `@State` sees nil and does nothing.
 
 ## Packing rows → Orbit tasks: an RPC plus a sweep, never an insert trigger (2026-12-07)
 

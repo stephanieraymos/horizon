@@ -333,13 +333,13 @@ struct TripMoneyView: View {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             withAnimation { toast = nil }
         }
-        .alert("Actual price", item: $pricingItem) { _ in
+        .alert("Actual price", item: $pricingItem) { item in
             TextField("Amount (USD)", text: $priceText)
                 #if !targetEnvironment(macCatalyst)
                 .keyboardType(.decimalPad)
                 #endif
-            Button("Save") { confirmPrice(save: true) }
-            Button("Log without price") { confirmPrice(save: false) }
+            Button("Save") { confirmPrice(item, save: true) }
+            Button("Log without price") { confirmPrice(item, save: false) }
             Button("Cancel", role: .cancel) { pricingItem = nil }
         } message: { item in
             Text("How much did you pay for \(item.name)?")
@@ -413,8 +413,7 @@ struct TripMoneyView: View {
 
     /// Resolves the actual-price prompt: log with the entered amount, or skip and
     /// log at $0.
-    private func confirmPrice(save: Bool) {
-        guard let item = pricingItem else { return }
+    private func confirmPrice(_ item: Expense, save: Bool) {
         pricingItem = nil
         var updated = item
         updated.status = .purchased

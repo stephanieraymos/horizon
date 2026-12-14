@@ -162,6 +162,9 @@ startTime: trip.startTime,
     private var contentColumn: some View {
         content
             .navigationTitle("Plans")
+            // Plans owns its navigation, so AppShell can't add the "More" back for it when
+            // the tab is reordered into More (AppShellKit#4); no-op otherwise (horizon#18).
+            .shellMoreBackButton()
             .searchable(text: $search, prompt: "Search plans")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

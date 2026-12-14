@@ -1,6 +1,7 @@
 import SwiftUI
 import BiometricAuth
 import Observation
+import SupabaseSessionKit
 
 /// Handles `horizon://trip/<uuid>` and `horizon://event/<uuid>` deep links
 /// (shared trip / standalone-event links, e.g. from Solstice's Horizon overlay).
@@ -34,7 +35,8 @@ final class DeepLinkRouter {
 }
 
 struct RootView: View {
-    @Environment(AuthStore.self) private var authStore
+    @Environment(AuthSession.self) private var auth
+    @Environment(StoredSessionWatch.self) private var storedSession
     @Environment(FamilyStore.self) private var family
     @Environment(TripsStore.self) private var trips
     @Environment(TravelNotesStore.self) private var travelNotes
@@ -63,7 +65,7 @@ struct RootView: View {
         #if DEBUG
         if DemoMode.isActive { return true }
         #endif
-        return authStore.isSignedIn
+        return auth.isSignedIn
     }
 
     /// The launch read of the stored session has happened; before it, a nil
@@ -72,13 +74,15 @@ struct RootView: View {
         #if DEBUG
         if DemoMode.isActive { return true }
         #endif
-        return authStore.authResolved
+        return storedSession.authResolved
     }
 
+    private var biometric: BiometricSignIn { horizonBiometric }
+
     private var screen: RootScreen {
-        RootScreen.decide(signedIn: showsApp, authResolved: authStore.authResolved,
-                          storedSessionUnavailable: authStore.storedSessionUnavailable,
-                          hadStoredSessionAtLaunch: authStore.hadStoredSessionAtLaunch)
+        RootScreen.decide(signedIn: showsApp, authResolved: storedSession.authResolved,
+                          storedSessionUnavailable: storedSession.storedSessionUnavailable,
+                          hadStoredSessionAtLaunch: storedSession.hadStoredSessionAtLaunch)
     }
 
     var body: some View {
@@ -90,18 +94,18 @@ struct RootView: View {
             case .signIn:    SignInView()
             }
         }
-        .task(id: authStore.userID) {
+        .task(id: auth.userID) {
             #if DEBUG
             if DemoMode.isActive {
                 DemoMode.seed(family: family, trips: trips, events: events)
                 return
             }
             #endif
-            if loadedFor != authStore.userID {
+            if loadedFor != auth.userID {
                 if loadedFor != nil { resetForAccountChange() }
-                loadedFor = authStore.userID
+                loadedFor = auth.userID
             }
-            guard authStore.isSignedIn else { return }
+            guard auth.isSignedIn else { return }
             await launchLoads()
         }
         #if DEBUG
@@ -119,15 +123,17 @@ struct RootView: View {
         }
         #endif
         .background { WidgetPublisher(isShowingAccount: showsApp, authResolved: authResolved,
-                                     sessionUnavailable: authStore.storedSessionUnavailable) }
+                                     sessionUnavailable: storedSession.storedSessionUnavailable) }
         .background { SpotlightPublisher(isShowingAccount: showsApp, authResolved: authResolved,
-                                        sessionUnavailable: authStore.storedSessionUnavailable) }
-        .biometricSignInOffer(authStore.biometric, isAllowed: authStore.biometricOfferAllowed)
+                                        sessionUnavailable: storedSession.storedSessionUnavailable) }
+        // Only for the account it was typed for, while that account is signed in.
+        .biometricSignInOffer(biometric,
+                              isAllowed: HorizonAuth.offerBelongs(biometric.offer?.email, to: auth.userEmail))
         // A failed save of that offer happens signed in, where SignInView can't show it.
-        .onChange(of: authStore.biometric.message) { _, message in
-            guard authStore.isSignedIn, let message else { return }
+        .onChange(of: biometric.message) { _, message in
+            guard auth.isSignedIn, let message else { return }
             ActionErrors.shared.report(message)
-            authStore.biometric.message = nil
+            biometric.message = nil
         }
         .onOpenURL { deepLink.handle($0) }
         // Present a deep-linked trip from any tab once it's loaded.
@@ -153,13 +159,14 @@ struct RootView: View {
         // A refresh that failed would send every request as anon (RLS: empty
         // rows). A dead session signs out visibly; offline still tries the loads,
         // which keep what is on screen when they fail.
-        guard await authStore.validateSession() != .dead else { return }
+        guard await auth.validate() != .dead else { return }
         await loadAll(joining: true)
         // 42501: the requests ran without a live token. Refresh once and retry,
         // never on the old flight; nothing was blanked or stamped loaded.
         let denied = [trips.lastLoadFailure, events.lastLoadFailure, family.lastLoadFailure]
-            .contains { $0.map(AuthStore.isPermissionDenied) ?? false }
-        if denied, await authStore.recoverFromPermissionDenied() {
+            .compactMap { $0 }
+            .first { SessionRules.isPermissionDenied($0) }
+        if let denied, await auth.recoverFromPermissionDenied(denied) {
             await loadAll(joining: false)
         }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppShellKit
+import SupabaseSessionKit
 
 /// Horizon's tabs. First `maxPrimary` show in the bar, the rest in "More"; order
 /// is user-customizable and synced (AppShellKit + app_tab_prefs). AppShell owns
@@ -540,7 +541,7 @@ struct SettingsView: View {
     /// True when shown as the sidebar shell's detail rather than a sheet: there is
     /// nothing to dismiss, so no Done button.
     var embedded = false
-    @Environment(AuthStore.self) private var authStore
+    @Environment(AuthSession.self) private var auth
     @Environment(FamilyStore.self) private var family
     @Environment(\.dismiss) private var dismiss
     @State private var showTemplates = false
@@ -586,12 +587,12 @@ struct SettingsView: View {
                     }
                 }
                 Section("Account") {
-                    LabeledContent("Signed in as", value: authStore.userEmail ?? "—")
+                    LabeledContent("Signed in as", value: auth.userEmail ?? "—")
                     if let member = family.currentMember {
                         LabeledContent("Member", value: member.name)
                     }
                     Button("Sign Out", role: .destructive) {
-                        Task { await authStore.signOut() }
+                        Task { await auth.signOut() }
                     }
                 }
                 Section {

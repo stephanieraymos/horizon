@@ -17,7 +17,7 @@ enum IntentLogic {
     /// Whether an intent may load. Only no session or a dead one is "signed out";
     /// an unresolved stored session is "not ready", and offline proceeds (the
     /// load then fails as `.loadFailed`, not as signed out). A stored session the
-    /// launch could not refresh (`AuthStore.storedSessionUnavailable`) is
+    /// launch could not refresh (`StoredSessionWatch.storedSessionUnavailable`) is
     /// `.unavailable`: answered at once as `.loadFailed`, never as signed out.
     static func sessionGate(resolved: Bool, sessionUnavailable: Bool, signedIn: Bool, sessionDead: Bool) -> SessionGate {
         guard resolved else { return .notReady }

@@ -365,7 +365,12 @@ differently, since focus is a fraction of the spare area, not a point.
   invalidates it), it is KEPT on sign-out so Face ID can sign back in, and the feature is off
   on Mac.
   The code is `BiometricAuth` from `../SupabaseSessionKit` (horizon#10); Horizon's keychain
-  settings are `AuthStore.biometricConfiguration` and changing one forces a re-enrolment.
+  settings are `HorizonAuth.biometricConfiguration` and changing one forces a re-enrolment.
+- **Sign-in is SupabaseSessionKit's `AuthSession`** (`horizonAuth`, App/SupabaseManager.swift; the
+  client is `FamilyBackend.makeClient`). Horizon-only pieces live in Auth/HorizonAuth.swift: the
+  keychain config, the expired-session line, the `didSignOut` hook, `offerBelongs`, and
+  `StoredSessionWatch` (the offline launch below, which the kit doesn't model). Store resets stay in
+  RootView's `.task(id: auth.userID)`.
 - **`webcredentials:stephanieraymos.com` needs the Associated Domains capability in the
   provisioning profiles** (iOS and Mac). Signed device and Mac builds fail until they carry it;
   simulator and unsigned builds don't show it.
@@ -387,15 +392,16 @@ differently, since focus is a fraction of the spare area, not a point.
   registered and device builds broke. Register the group BEFORE the next device build or ship;
   do not remove the widget again to get green. Simulator and Catalyst (no widget,
   `platformFilter: ios`) build without it.
-- **Widget and Spotlight wait for `AuthStore.authResolved`** (`AccountPublishGate`): `session` is
+- **Widget and Spotlight wait for `StoredSessionWatch.authResolved`** (`AccountPublishGate`): `session` is
   nil on cold launch until `authStateChanges` delivers, and clearing on that nil wiped the widget
   and the index on every launch. Only a resolved signed-out state clears. The widget also waits
   until trips, events AND family have loaded (`hasLoaded` on each), so it never publishes a
   partial snapshot that the unchanged-skip would then keep.
 - **A nil `initialSession` is not "signed out" while `currentSession` is still stored**: with
-  `emitLocalSessionAsInitialSession` off, an expired token whose refresh fails offline arrives as
+  `emitLocalSessionAsInitialSession` off (kept off in `FamilyBackend.makeClient(...)`, unlike the kit's
+  default), an expired token whose refresh fails offline arrives as
   nil (a dead refresh token instead deletes the stored session and sends `signedOut`).
-  `AuthEventRead.classify` → `AuthStore.storedSessionUnavailable`: publishers wait, intents throw
+  `AuthEventRead.classify` → `StoredSessionWatch.storedSessionUnavailable`: publishers wait, intents throw
   `.loadFailed` at once; the app shows `OfflineSessionView` (`RootScreen.decide`, horizon#16),
   which retries until the refresh lands.
   NextTrip/TripWeather deliberately answer on a locked phone; AddToTrip `.requiresAuthentication`.

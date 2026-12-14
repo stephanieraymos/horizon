@@ -1,21 +1,22 @@
 import SwiftUI
 import AppShellKit
 import BiometricAuth
+import SupabaseSessionKit
 
 /// Horizon's sign-in — a thin themed wrapper over the shared
 /// `AppShellKit.AppShellAuthView` (native fields → keyboard text-replacement +
-/// password autofill preserved). Keeps the app's own `AuthStore` (email/password
-/// + error + busy) and Horizon's extra affordances (Forgot Password, Create
-/// Account) pinned below the shared card.
+/// password autofill preserved). Signs in through the shared `AuthSession`
+/// (email/password + error + busy) and keeps Horizon's extra affordances (Forgot
+/// Password, Create Account) pinned below the shared card.
 struct SignInView: View {
-    @Environment(AuthStore.self) private var authStore
+    @Environment(AuthSession.self) private var auth
     @State private var email      = ""
     @State private var password   = ""
     @State private var showSignUp = false
     @State private var resetSent  = false
 
-    private var biometric: BiometricSignIn { authStore.biometric }
-    private var isBusy: Bool { authStore.isLoading || biometric.isBusy }
+    private var biometric: BiometricSignIn { horizonBiometric }
+    private var isBusy: Bool { auth.isBusy || biometric.isBusy }
 
     private var config: AppShellAuthConfig {
         AppShellAuthConfig(
@@ -35,13 +36,13 @@ struct SignInView: View {
             config: config,
             email: $email,
             password: $password,
-            error: authStore.error ?? biometric.message,
+            error: auth.errorMessage ?? biometric.message,
             isBusy: isBusy,
-            onSubmit: { Task { await authStore.signIn(email: email, password: password) } },
+            onSubmit: { Task { await auth.signIn(email: email, password: password) } },
             accessory: {
                 if biometric.canSignIn {
                     Button {
-                        Task { await authStore.signInWithBiometrics() }
+                        Task { await auth.signInWithBiometrics() }
                     } label: {
                         Label(biometricTitle, systemImage: biometric.kind.symbol)
                     }
@@ -66,7 +67,7 @@ struct SignInView: View {
                 }
 
                 Button("Forgot Password?") {
-                    Task { resetSent = await authStore.sendPasswordReset(email: email) }
+                    Task { resetSent = await auth.resetPassword(email: email) }
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)

@@ -4,8 +4,10 @@ import Supabase
 
 /// Backs a trip's mood board. Reuses the shared `fam_albums` (one album per
 /// trip, linked via `trip_id`) and `fam_memories` tables, uploading photos to
-/// the public `fam-memories` Storage bucket. Each Horizon upload is one memory
-/// row (single URL) so `tag` + `addedBy` filter per-photo.
+/// the shared `fam-memories` Storage bucket. Each Horizon upload is one memory
+/// row (single URL) so `tag` + `addedBy` filter per-photo. Rows keep storing the
+/// object's public-URL string, but the bucket is private: that string is only an
+/// identifier, and `CachedRemoteImage` signs it when drawing.
 @Observable
 @MainActor
 final class MoodBoardStore {

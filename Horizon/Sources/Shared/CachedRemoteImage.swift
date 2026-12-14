@@ -11,9 +11,9 @@ import os
 /// (`returnCacheDataElseLoad`, so a previously fetched object never re-egresses).
 ///
 /// IMPORTANT: pass a STABLE url. Supabase *signed* URLs carry a rotating token,
-/// so a fresh signed URL every render defeats both caches. Prefer public-bucket
-/// URLs, or cache the signed URL string per storage path and reuse it until it
-/// is near expiry.
+/// so a fresh signed URL every render defeats both caches. A stored public URL
+/// into the private `fam-memories` bucket is fine to pass: it is only an
+/// identifier, and the loaders sign it and cache the bytes by bucket + path.
 enum HorizonImageLoader {
     static let session: URLSession = {
         let config = URLSessionConfiguration.default
@@ -41,7 +41,11 @@ enum HorizonImageLoader {
     /// the same caches the cached-image views use. For focal-point framing where
     /// the raw pixels are needed.
     static func loadCover(_ cover: String) async -> UIImage? {
-        if cover.hasPrefix("http") {
+        if let ref = StorageObjectRef.famMemories(cover) {
+            // A family photo used as a cover: that bucket is private, so sign it.
+            return await cachedStorageImage(path: ref.path, bucket: ref.bucket,
+                                            version: StorageObjectRef.versionTag(cover))
+        } else if cover.hasPrefix("http") {
             guard let url = URL(string: cover) else { return nil }
             if let c = memory.object(forKey: url as NSURL) { return c }
             let startedAt = purgeCount
@@ -91,28 +95,49 @@ enum HorizonImageLoader {
     }
 
     /// Memory → disk → network fetch for a private Storage object, keyed by its
-    /// stable PATH (signed URLs rotate, so we never key on the URL). Result: one
-    /// network fetch per object across app launches, not once per launch — the
-    /// egress win. iOS purges the Caches dir under storage pressure.
-    static func cachedStorageImage(path: String) async -> UIImage? {
-        guard let key = NSURL(string: "trip-docs:///\(path)") else { return nil }
+    /// stable bucket + PATH (signed URLs rotate, so we never key on the URL).
+    /// Result: one network fetch per object across app launches, not once per
+    /// launch — the egress win. iOS purges the Caches dir under storage pressure.
+    ///
+    /// `bucket` defaults to `trip-docs`, whose keys and disk files are unchanged.
+    /// `version` is a stored URL's `?t=` tag; it joins the key so an object
+    /// re-uploaded at the same path is fetched again.
+    static func cachedStorageImage(path: String, bucket: String = StorageService.bucket,
+                                   version: String? = nil) async -> UIImage? {
+        let isTripDocs = bucket == StorageService.bucket && version == nil
+        let safeVersion = version.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }
+        let keyString: String
+        if isTripDocs {
+            keyString = "trip-docs:///\(path)"
+        } else {
+            // Parsed paths are percent-decoded; re-encode so the key is a valid URL.
+            let encodedPath = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+            let tag = safeVersion.map { "?t=\($0)" } ?? ""
+            keyString = "\(bucket):///\(encodedPath)\(tag)"
+        }
+        guard let key = NSURL(string: keyString) else { return nil }
         if let mem = memory.object(forKey: key) { return mem }
+        let file = isTripDocs
+            ? diskURL(forPath: path)
+            : diskURL(forPath: "\(bucket)/\(path)" + (safeVersion.map { "_t\($0)" } ?? ""))
         // Several views asking for the same cover at once (the banner, Adjust
         // Cover's preview and its own measuring load) share ONE signed URL and
         // ONE download instead of each paying egress for it.
-        return await InFlightLoads.shared.load(path) { await fetchStorageImage(path: path, key: key) }
+        return await InFlightLoads.shared.load(key.absoluteString ?? path) {
+            await fetchStorageImage(path: path, bucket: bucket, key: key, file: file)
+        }
     }
 
-    private static func fetchStorageImage(path: String, key: NSURL) async -> UIImage? {
+    private static func fetchStorageImage(path: String, bucket: String, key: NSURL,
+                                          file: URL) async -> UIImage? {
         if let mem = memory.object(forKey: key) { return mem }
-        let file = diskURL(forPath: path)
         if let data = try? Data(contentsOf: file), let ui = UIImage(data: data) {
             memory.setObject(ui, forKey: key)
             return ui
         }
         let startedAt = purgeCount
         do {
-            let url = try await StorageService.signedURL(path: path)
+            let url = try await StorageService.signedURL(bucket: bucket, path: path)
             let (data, _) = try await session.data(from: url)
             guard let ui = UIImage(data: data) else { return nil }
             // A purge landed while this was on the wire: the image belongs to the
@@ -125,7 +150,7 @@ enum HorizonImageLoader {
     }
 }
 
-/// Joins concurrent loads of the same storage path onto one task.
+/// Joins concurrent loads of the same storage object (bucket + path) onto one task.
 private actor InFlightLoads {
     static let shared = InFlightLoads()
     private var tasks: [String: Task<UIImage?, Never>] = [:]
@@ -217,6 +242,16 @@ struct CachedRemoteImage<Placeholder: View>: View {
 
     private func load() async {
         guard let url else { image = nil; return }
+        // A stored public URL into the private family photo bucket (mood board
+        // photos, member avatars): sign it and cache by bucket + path, never by
+        // the rotating signed URL. Other buckets and external URLs load as before.
+        if let ref = StorageObjectRef.famMemories(url.absoluteString) {
+            let ui = await HorizonImageLoader.cachedStorageImage(
+                path: ref.path, bucket: ref.bucket,
+                version: StorageObjectRef.versionTag(url.absoluteString))
+            if !Task.isCancelled, let ui { image = ui }
+            return
+        }
         if let cached = HorizonImageLoader.memory.object(forKey: url as NSURL) {
             image = cached; return
         }

@@ -99,10 +99,9 @@ struct TripMoodBoardView: View {
                     Task { if await store.delete(photo) { viewing = nil } }
                 } onClose: { viewing = nil }
             }
-            .alert("Something went wrong", isPresented: Binding(
-                get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+            .alert("Something went wrong", item: $store.error) { _ in
                 Button("OK", role: .cancel) { store.error = nil }
-            } message: { Text(store.error ?? "") }
+            } message: { message in Text(message) }
         }
     }
 

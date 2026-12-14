@@ -35,10 +35,7 @@ struct EventActions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("Plan around this day",
-                                isPresented: Binding(get: { event != nil },
-                                                     set: { if !$0 { event = nil } }),
-                                presenting: event) { ev in
+            .confirmationDialog("Plan around this day", item: $event) { ev in
                 // Only for a People birthday, which has no row to edit: this makes
                 // it a real countdown (an emoji, a note). Offered on a real
                 // countdown it just made a second copy of the same countdown.

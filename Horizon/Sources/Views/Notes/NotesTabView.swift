@@ -274,22 +274,16 @@ struct TripNotesEditorView: View {
             // Every edit is also held outside this view (horizon#12): a tab re-tap
             // or the sidebar shell's remount tears the editor down without asking.
             .onChange(of: blocks) { keepDraft() }
-            // `presenting:` hands the payload to the buttons: the isPresented
-            // setter clears `conflict` BEFORE a button's action runs.
-            .alert("Notes changed elsewhere", isPresented: Binding(
-                get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
-                presenting: conflict
-            ) { c in
+            // `item:` hands the payload to the buttons: the dismissal
+            // clears `conflict` BEFORE a button's action runs.
+            .alert("Notes changed elsewhere", item: $conflict) { c in
                 Button("Keep Both") { apply(c, keepBoth: true) }
                 Button("Use Theirs", role: .destructive) { apply(c, keepBoth: false) }
                 Button("Keep Editing", role: .cancel) {}
             } message: { _ in
                 Text("These notes were changed in Carousel or on another device since you opened them. Nothing was overwritten and your edits are still here.")
             }
-            .alert("Couldn't Save Notes", isPresented: Binding(
-                get: { saveError != nil }, set: { if !$0 { saveError = nil } }),
-                presenting: saveError
-            ) { _ in
+            .alert("Couldn't Save Notes", item: $saveError) { _ in
                 Button("OK", role: .cancel) {}
             } message: { message in
                 Text(message + " Your edits are still here.")

@@ -316,10 +316,9 @@ struct TripDetailView: View {
             }
         }
         .alert(calendarIsError ? "Couldn't add to Calendar" : "Added to Calendar",
-               isPresented: Binding(get: { calendarMessage != nil },
-                                    set: { if !$0 { calendarMessage = nil } })) {
+               item: $calendarMessage) { _ in
             Button("OK", role: .cancel) { calendarMessage = nil }
-        } message: { Text(calendarMessage ?? "") }
+        } message: { message in Text(message) }
         // Every foldSafeSheet above and in the sections: closing one reloads only this plan.
         .environment(\.sheetOwnerTripID, trip.id)
     }
@@ -463,10 +462,9 @@ startTime: current.startTime,
                 coverItem = nil
             }
         }
-        .alert("Couldn't add cover", isPresented: Binding(
-            get: { coverError != nil }, set: { if !$0 { coverError = nil } })) {
+        .alert("Couldn't add cover", item: $coverError) { _ in
             Button("OK", role: .cancel) { coverError = nil }
-        } message: { Text(coverError ?? "") }
+        } message: { message in Text(message) }
     }
 
     private var header: some View {

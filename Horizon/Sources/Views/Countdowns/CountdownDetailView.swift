@@ -239,10 +239,9 @@ struct CountdownDetailView: View {
                 photoItem = nil
             }
         }
-        .alert("Couldn't add photo", isPresented: Binding(
-            get: { photoError != nil }, set: { if !$0 { photoError = nil } })) {
+        .alert("Couldn't add photo", item: $photoError) { _ in
             Button("OK", role: .cancel) { photoError = nil }
-        } message: { Text(photoError ?? "") }
+        } message: { message in Text(message) }
     }
 
     /// With a photo: the photo, with Change (a PhotosPicker) and Remove (a

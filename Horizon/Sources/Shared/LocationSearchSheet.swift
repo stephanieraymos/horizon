@@ -14,19 +14,21 @@ struct LocationResult {
 // MARK: - Completer observable
 
 @MainActor
-final class LocationCompleter: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
-    @Published var completions: [MKLocalSearchCompletion] = []
-    @Published var isSearching = false
+@Observable
+final class LocationCompleter: NSObject, MKLocalSearchCompleterDelegate {
+    var completions: [MKLocalSearchCompletion] = []
+    var isSearching = false
 
-    private let completer = MKLocalSearchCompleter()
-
-    override init() {
-        super.init()
-        completer.delegate = self
+    // Lazy: `@State` builds its initial value on every view init (unlike
+    // `@StateObject`'s autoclosure), so defer the MapKit completer until first use.
+    @ObservationIgnored private lazy var completer: MKLocalSearchCompleter = {
+        let c = MKLocalSearchCompleter()
+        c.delegate = self
         // Include points-of-interest so named places (beaches, parks, venues)
         // show up — not just street addresses.
-        completer.resultTypes = [.address, .pointOfInterest, .query]
-    }
+        c.resultTypes = [.address, .pointOfInterest, .query]
+        return c
+    }()
 
     func update(query: String) {
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -64,7 +66,7 @@ struct LocationSearchSheet: View {
     let onSelect: (LocationResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var completer = LocationCompleter()
+    @State private var completer = LocationCompleter()
     @State private var query = ""
     @State private var isResolving = false
     /// When a completion resolves to multiple nearby candidates, we hold them

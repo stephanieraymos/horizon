@@ -4,18 +4,20 @@ import MapKit
 /// Live map-place autocomplete backing for `ComboField` (opt-in via `mapSearch`).
 /// Wraps `MKLocalSearchCompleter` so typing a location surfaces real places.
 @MainActor
-final class MapSearchModel: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+@Observable
+final class MapSearchModel: NSObject, MKLocalSearchCompleterDelegate {
     /// A Sendable snapshot of a completion (MKLocalSearchCompletion isn't Sendable).
     struct Place: Hashable { let title: String; let subtitle: String }
 
-    @Published var results: [Place] = []
-    private let completer = MKLocalSearchCompleter()
-
-    override init() {
-        super.init()
-        completer.delegate = self
-        completer.resultTypes = [.address, .pointOfInterest]
-    }
+    var results: [Place] = []
+    // Lazy: `@State` builds its initial value on every ComboField init (unlike
+    // `@StateObject`'s autoclosure), so defer the MapKit completer until first use.
+    @ObservationIgnored private lazy var completer: MKLocalSearchCompleter = {
+        let c = MKLocalSearchCompleter()
+        c.delegate = self
+        c.resultTypes = [.address, .pointOfInterest]
+        return c
+    }()
 
     func update(_ query: String) {
         let t = query.trimmingCharacters(in: .whitespaces)
@@ -62,7 +64,7 @@ struct ComboField: View {
     var onAdd: (String) -> Void = { _ in }
 
     @FocusState private var focused: Bool
-    @StateObject private var mapModel = MapSearchModel()
+    @State private var mapModel = MapSearchModel()
     /// Mirrors focus but lingers briefly after focus loss so a tap on a suggestion
     /// still registers before the list collapses (the tap-drop gotcha).
     @State private var active = false

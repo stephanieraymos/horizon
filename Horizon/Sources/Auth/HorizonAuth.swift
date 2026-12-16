@@ -142,9 +142,9 @@ final class StoredSessionWatch {
     }
 
     /// The offline screen's way out. `AuthSession.signOut()` needs a session it has applied,
-    /// so a stored one that never came back is signed out here, as the old `AuthStore` did (every
-    /// device; the SDK removes it locally first, so this works offline too). The stored
-    /// Face ID credential is KEPT (horizon#10).
+    /// so a stored one that never came back is signed out here, on this device only, like the
+    /// kit's Sign out: the global scope would end every family app's session, since they all
+    /// sign in as the same user. Works offline. The stored Face ID credential is KEPT (horizon#10).
     func signOut() async {
         if auth.isSignedIn {
             await auth.signOut()
@@ -152,7 +152,7 @@ final class StoredSessionWatch {
         }
         horizonBiometric.dismissOffer()
         horizonBiometric.message = nil
-        try? await supabase.auth.signOut()
+        try? await supabase.auth.signOut(scope: .local)
         launchSessionUnusable = false
     }
 }

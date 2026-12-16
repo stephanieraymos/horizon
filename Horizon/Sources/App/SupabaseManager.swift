@@ -23,8 +23,9 @@ let supabase = FamilyBackend.makeClient(emitLocalSessionAsInitialSession: false)
 /// (`HorizonAuth.biometricConfiguration`), so the saved login carries over.
 @MainActor let horizonBiometric = BiometricSignIn(configuration: HorizonAuth.biometricConfiguration)
 
-/// The app's one sign-in session (SupabaseSessionKit). Sign-out ends every device, as
-/// `supabase.auth.signOut()` did, and KEEPS the saved Face ID login (horizon#10).
+/// The app's one sign-in session (SupabaseSessionKit). Sign-out ends only Horizon on this
+/// device (the kit default; the other family apps stay signed in) and KEEPS the saved Face ID
+/// login (horizon#10).
 /// RootView resets the stores when `userID` changes (horizon#2).
 @MainActor let horizonAuth = AuthSession(
     client: supabase,

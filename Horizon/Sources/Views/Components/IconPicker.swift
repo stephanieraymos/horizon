@@ -33,6 +33,7 @@ struct IconPicker: View {
                                 .background(icon == current ? Theme.Colors.brand : Color.systemFill6,
                                             in: RoundedRectangle(cornerRadius: 12))
                         }
+                        .accessibilityAddTraits(icon == current ? .isSelected : [])
                     }
                 }
                 .padding()

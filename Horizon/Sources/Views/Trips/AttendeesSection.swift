@@ -138,6 +138,7 @@ struct AttendeesSection: View {
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                 }
                 Button { showAdd = true } label: { Image(systemName: "plus.circle.fill") }
+                    .accessibilityLabel("Add \(peopleLabel.lowercased())")
             }
 
             if store.attendees.isEmpty {

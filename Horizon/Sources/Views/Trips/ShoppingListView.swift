@@ -362,7 +362,7 @@ struct TripMoneyView: View {
                     Divider()
                     Button("Add", systemImage: "plus") { addItem(category: nil, store: storeFilter) }
                     Button("Currency converter", systemImage: "dollarsign.arrow.circlepath") { showConverter = true }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { Label("More", systemImage: "ellipsis.circle") }
             }
         }
         .sheet(isPresented: $showConverter) { CurrencyConverterView() }

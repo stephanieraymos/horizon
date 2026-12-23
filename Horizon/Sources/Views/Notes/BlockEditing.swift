@@ -148,25 +148,30 @@ struct BlockFormatBar: View {
             Button { RichTextActive.shared.apply(.bold) } label: {
                 Image(systemName: "bold")
             }
+            .accessibilityLabel("Bold")
             Button { RichTextActive.shared.apply(.italic) } label: {
                 Image(systemName: "italic")
             }
+            .accessibilityLabel("Italic")
         }
         if block.type.supportsTextColor {
             Menu { InlineColorButtons() } label: {
                 Image(systemName: "textformat")
             }
+            .accessibilityLabel("Text color")
         }
         if block.type.supportsBackground {
             Menu { BlockColorButtons(selection: $block.bgColor) } label: {
                 Image(systemName: "highlighter")
             }
+            .accessibilityLabel("Highlight color")
         }
         Menu {
             ForEach(ContentBlockType.allCases) { t in
                 Button(t.label, systemImage: t.icon) { onInsertBelow(t) }
             }
         } label: { Image(systemName: "plus.square") }
+        .accessibilityLabel("Insert block below")
         Menu {
             if block.type != .unsupported {
                 Menu {
@@ -178,6 +183,7 @@ struct BlockFormatBar: View {
             Button("Duplicate", systemImage: "plus.square.on.square") { onDuplicate() }
             Button("Delete", systemImage: "trash", role: .destructive) { onDelete() }
         } label: { Image(systemName: "ellipsis.circle") }
+        .accessibilityLabel("Block options")
 
         Spacer()
         Button("Done") { onDismissKeyboard() }

@@ -432,3 +432,6 @@ differently, since focus is a fraction of the spare area, not a point.
   The app maps every code in `ReservationDrafter`; a new server code needs a case there too.
 - **Times are device-local wall clock** (`HH:MM` as written in the email, no zone), like `event_time`.
 - **The live model call has never been verified end to end** (only `deno test` on logic.ts and the 401).
+
+## Layout trap: scaled decorative images never go in a ZStack beside content (2026-12-22)
+A `@ScaledMetric`-sized watermark/backdrop symbol placed as a ZStack sibling of card content widens the whole card at accessibility sizes (a ZStack takes its widest child, `.frame(maxWidth: .infinity)` does not clamp it), so the content is centred and clipped on both sides. Put decorative images in `.overlay`/`.background` of the sized view instead (fixed in `CountdownCard.tintFill` and `PeriodCard.backdrop`, horizon#20). Check at `accessibility-extra-extra-extra-large`, not only `large`.

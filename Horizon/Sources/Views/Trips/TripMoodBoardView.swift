@@ -301,9 +301,7 @@ private struct MoodPhotoViewer: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { onClose() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(role: .destructive) { confirmDelete = true } label: {
-                        Image(systemName: "trash")
-                    }
+                    Button("Delete photo", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 }
             }
             .confirmationDialog("Delete this photo?", isPresented: $confirmDelete, titleVisibility: .visible) {

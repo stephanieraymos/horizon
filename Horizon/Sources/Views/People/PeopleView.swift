@@ -25,7 +25,7 @@ struct PeopleView: View {
         .navigationTitle("People")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { showAdd = true } label: { Image(systemName: "plus") }
+                Button("Add person", systemImage: "plus") { showAdd = true }
             }
         }
         .sheet(isPresented: $showAdd) { AddPersonSheet() }

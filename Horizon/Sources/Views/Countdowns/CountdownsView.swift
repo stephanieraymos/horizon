@@ -369,19 +369,21 @@ struct CountdownRow: View {
 struct CountdownIcon: View {
     let item: Countdown
     var size: CGFloat = 38
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    private var s: CGFloat { size * min(scale, 1.4) }
 
     var body: some View {
         ZStack {
             Circle().fill(item.tint.opacity(0.15))
             if let emoji = item.emoji {
-                Text(emoji).font(.system(size: size * 0.5))
+                Text(emoji).font(.system(size: s * 0.5))
             } else {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .font(.system(size: s * 0.42, weight: .semibold))
                     .foregroundStyle(item.tint)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: s, height: s)
         .accessibilityHidden(true)
     }
 }

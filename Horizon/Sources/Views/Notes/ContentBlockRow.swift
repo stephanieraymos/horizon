@@ -21,6 +21,8 @@ struct ContentBlockRow: View {
     /// 1-based position for a numbered-list item (computed by the host editor).
     var ordinal: Int? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .subheadline) private var keyFactLabelWidth: CGFloat = 118
     @State private var slashQuery: String?
 
     /// Custom text color for this block, or nil to use the default foreground.
@@ -146,6 +148,8 @@ struct ContentBlockRow: View {
                             .foregroundStyle((block.checked ?? false) ? Color.green : .secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Completed")
+                    .accessibilityAddTraits((block.checked ?? false) ? .isSelected : [])
                     richEditor("To-do", richConfig(size: 16))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -177,22 +181,41 @@ struct ContentBlockRow: View {
         case .keyFact:
             // Notion-style page property: a muted label column and a clean SF Pro
             // value in a soft, subtle card (no monospace, no heavy chrome).
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                TextField("Label", text: $block.label.orEmpty())
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(width: 118, alignment: .leading)
-                TextField("Value", text: $block.value.orEmpty())
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                Spacer(minLength: 0)
+            let labelField = TextField("Label", text: $block.label.orEmpty())
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            let valueField = TextField("Value", text: $block.value.orEmpty())
+                .font(.body)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+            let copyButton = Group {
                 if let v = block.value, !v.isEmpty {
                     Button { copy(v) } label: {
                         Image(systemName: "doc.on.doc").font(.caption)
                     }
                     .buttonStyle(.plain).foregroundStyle(.tertiary)
+                    .accessibilityLabel("Copy")
+                }
+            }
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    // Label above value: a fixed label column leaves no room at these sizes.
+                    VStack(alignment: .leading, spacing: 4) {
+                        labelField
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            valueField
+                            Spacer(minLength: 0)
+                            copyButton
+                        }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        labelField.frame(width: keyFactLabelWidth, alignment: .leading)
+                        valueField
+                        Spacer(minLength: 0)
+                        copyButton
+                    }
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
@@ -216,8 +239,10 @@ struct ContentBlockRow: View {
                     if let p = block.phone, !p.isEmpty {
                         Button { tel(p) } label: { Image(systemName: "phone.fill") }
                             .buttonStyle(.plain).foregroundStyle(.green)
+                            .accessibilityLabel("Call")
                         Button { copy(p) } label: { Image(systemName: "doc.on.doc") }
                             .buttonStyle(.plain).foregroundStyle(Theme.Colors.brand)
+                            .accessibilityLabel("Copy phone number")
                     }
                 }
                 HStack(spacing: 8) {
@@ -230,6 +255,7 @@ struct ContentBlockRow: View {
                     if let e = block.email, !e.isEmpty {
                         Button { mail(e) } label: { Image(systemName: "paperplane.fill") }
                             .buttonStyle(.plain).foregroundStyle(Theme.Colors.brand)
+                            .accessibilityLabel("Send email")
                     }
                 }
             }
@@ -286,6 +312,7 @@ struct ContentBlockRow: View {
                         Image(systemName: "arrow.up.right.square.fill")
                     }
                     .buttonStyle(.plain).foregroundStyle(Theme.Colors.brand)
+                    .accessibilityLabel("Open link")
                 }
             }
             .padding(.vertical, 8).padding(.horizontal, 11)

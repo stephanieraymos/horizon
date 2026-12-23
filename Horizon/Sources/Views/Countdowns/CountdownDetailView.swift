@@ -314,19 +314,24 @@ struct CountdownDetailView: View {
         }
     }
 
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+    private var badge: CGFloat { 68 * min(scale, 1.4) }
+
     private var header: some View {
         VStack(spacing: 8) {
             ZStack {
                 Circle().fill(look.tint.opacity(0.15))
                 if let emoji = current.emoji?.nilIfBlank {
-                    Text(emoji).font(.system(size: 34))
+                    Text(emoji).font(.largeTitle)
                 } else {
                     Image(systemName: look.symbol)
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.title.weight(.semibold))
                         .foregroundStyle(look.tint)
                 }
             }
-            .frame(width: 68, height: 68)
+            // Glyph styles stay; capped so the emoji/symbol cannot outgrow the capped circle.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .frame(width: badge, height: badge)
             .accessibilityHidden(true)
             Text(current.title)
                 .font(.title2.weight(.bold))

@@ -286,7 +286,7 @@ struct PackingListView: View {
                         Button("Save list as template", systemImage: "square.and.arrow.down") { showSaveTemplate = true }
                     }
                     Button("Manage categories", systemImage: "tag") { showManageCategories = true }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { Label("More", systemImage: "ellipsis.circle") }
             }
         }
         // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps the draft (horizon#9).
@@ -694,7 +694,7 @@ struct ManageCategoriesView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { addingNew = true } label: { Image(systemName: "plus") }
+                    Button("Add category", systemImage: "plus") { addingNew = true }
                 }
             }
             .sheet(item: $editing) { cat in CategoryEditView(store: store, category: cat) }

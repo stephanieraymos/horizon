@@ -18,9 +18,12 @@ struct ClockDigits: View {
     var digit: Color = FamilyPalette.ink
     var colon: Color = FamilyPalette.inkSecondary
     var label: Color = FamilyPalette.inkSecondary
+    // Grows with Dynamic Type, capped at 1.5x so four groups still fit a card.
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+    private var s: CGFloat { size * min(scale, 1.5) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: size * 0.05) {
+        HStack(alignment: .top, spacing: s * 0.05) {
             group(parts.days, "D", pad: false)
             separator
             group(parts.hours, "HR")
@@ -44,19 +47,19 @@ struct ClockDigits: View {
     private func group(_ value: Int, _ unit: String, pad: Bool = true) -> some View {
         VStack(spacing: 1) {
             Text(pad ? String(format: "%02d", value) : "\(value)")
-                .font(.system(size: size, weight: .bold, design: .rounded))
+                .font(.system(size: s, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(digit)
                 .contentTransition(.numericText(countsDown: true))
             Text(unit)
-                .font(.system(size: max(9, size * 0.24), weight: .semibold))
+                .font(.system(size: max(9, s * 0.24), weight: .semibold))
                 .foregroundStyle(label)
         }
     }
 
     private var separator: some View {
         Text(":")
-            .font(.system(size: size * 0.9, weight: .semibold, design: .rounded))
+            .font(.system(size: s * 0.9, weight: .semibold, design: .rounded))
             .foregroundStyle(colon)
     }
 }
@@ -70,6 +73,8 @@ struct CountdownCard: View {
     // fixed 148 pt and the title was clipped off the top.
     @ScaledMetric(relativeTo: .headline) private var smallHeight: CGFloat = 148
     @ScaledMetric(relativeTo: .title3) private var largeHeight: CGFloat = 196
+    @ScaledMetric(relativeTo: .headline) private var watermark: CGFloat = 104
+    @ScaledMetric(relativeTo: .title3) private var watermarkLarge: CGFloat = 130
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -103,15 +108,17 @@ struct CountdownCard: View {
 
     /// No photo: the countdown's own colour, with its symbol large and faint.
     private var tintFill: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: [item.tint.opacity(0.95), item.tint.opacity(0.6)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: item.systemImage)
-                .font(.system(size: large ? 130 : 104, weight: .bold))
-                .foregroundStyle(.white.opacity(0.13))
-                .offset(x: 18, y: 12)
-                .accessibilityHidden(true)
-        }
+        // The symbol is an overlay, not a ZStack sibling: at accessibility sizes it is
+        // wider than the card, and a sibling would widen the whole card (and clip its text).
+        LinearGradient(colors: [item.tint.opacity(0.95), item.tint.opacity(0.6)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .trailing) {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: large ? watermarkLarge : watermark, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.13))
+                    .offset(x: 18, y: 12)
+                    .accessibilityHidden(true)
+            }
     }
 
     private var content: some View {
@@ -177,6 +184,7 @@ struct PeriodCard: View {
     let period: Period
     @AppStorage private var style: String
     @ScaledMetric(relativeTo: .headline) private var height: CGFloat = 176
+    @ScaledMetric(relativeTo: .headline) private var backdropSize: CGFloat = 150
 
     init(period: Period) {
         self.period = period
@@ -242,17 +250,18 @@ struct PeriodCard: View {
     }
 
     private var backdrop: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: period == .month
-                           ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
-                           : [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: period == .month ? "moon.fill" : "globe.americas.fill")
-                .font(.system(size: 150))
-                .foregroundStyle(.white.opacity(0.10))
-                .offset(x: 40, y: 20)
-                .accessibilityHidden(true)
-        }
+        // Overlay, not a sibling: see CountdownCard.tintFill.
+        LinearGradient(colors: period == .month
+                       ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
+                       : [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .trailing) {
+                Image(systemName: period == .month ? "moon.fill" : "globe.americas.fill")
+                    .font(.system(size: backdropSize))
+                    .foregroundStyle(.white.opacity(0.10))
+                    .offset(x: 40, y: 20)
+                    .accessibilityHidden(true)
+            }
     }
 
     private func bar(_ f: Double) -> some View {

@@ -108,15 +108,17 @@ struct CountdownCard: View {
 
     /// No photo: the countdown's own colour, with its symbol large and faint.
     private var tintFill: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: [item.tint.opacity(0.95), item.tint.opacity(0.6)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: item.systemImage)
-                .font(.system(size: large ? watermarkLarge : watermark, weight: .bold))
-                .foregroundStyle(.white.opacity(0.13))
-                .offset(x: 18, y: 12)
-                .accessibilityHidden(true)
-        }
+        // The symbol is an overlay, not a ZStack sibling: at accessibility sizes it is
+        // wider than the card, and a sibling would widen the whole card (and clip its text).
+        LinearGradient(colors: [item.tint.opacity(0.95), item.tint.opacity(0.6)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .trailing) {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: large ? watermarkLarge : watermark, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.13))
+                    .offset(x: 18, y: 12)
+                    .accessibilityHidden(true)
+            }
     }
 
     private var content: some View {
@@ -248,17 +250,18 @@ struct PeriodCard: View {
     }
 
     private var backdrop: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: period == .month
-                           ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
-                           : [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: period == .month ? "moon.fill" : "globe.americas.fill")
-                .font(.system(size: backdropSize))
-                .foregroundStyle(.white.opacity(0.10))
-                .offset(x: 40, y: 20)
-                .accessibilityHidden(true)
-        }
+        // Overlay, not a sibling: see CountdownCard.tintFill.
+        LinearGradient(colors: period == .month
+                       ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
+                       : [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .trailing) {
+                Image(systemName: period == .month ? "moon.fill" : "globe.americas.fill")
+                    .font(.system(size: backdropSize))
+                    .foregroundStyle(.white.opacity(0.10))
+                    .offset(x: 40, y: 20)
+                    .accessibilityHidden(true)
+            }
     }
 
     private func bar(_ f: Double) -> some View {

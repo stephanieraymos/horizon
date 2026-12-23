@@ -47,9 +47,8 @@ struct PackingTemplatesView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { newName = ""; newIcon = "suitcase.fill"; creating = true } label: {
-                        Image(systemName: "plus")
-                    }
+                    Button("New template", systemImage: "plus") { newName = ""; newIcon = "suitcase.fill"; creating = true }
+                        .horizonToolbarLabel()
                 }
             }
             .task { await store.refreshIfStale() }

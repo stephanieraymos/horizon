@@ -31,6 +31,7 @@ struct CurrencyConverterView: View {
                             swap(&from, &to)
                         } label: { Image(systemName: "arrow.left.arrow.right") }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Swap currencies")
                         Picker("To", selection: $to) {
                             ForEach(currencies, id: \.self) { Text($0).tag($0) }
                         }

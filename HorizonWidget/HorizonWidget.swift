@@ -105,6 +105,7 @@ struct NextUpView: View {
             Spacer(minLength: 0)
 
             Text(bigNumber(daysAway: daysAway, daysLeft: daysLeft))
+                // Fixed size on purpose: the widget canvas is fixed, minimumScaleFactor already shrinks it, and the numeral is a graphic.
                 .font(.system(size: 44, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)

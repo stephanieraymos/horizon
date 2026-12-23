@@ -48,6 +48,7 @@ struct TravelerField: View {
                                 Image(systemName: "xmark.circle.fill").font(.caption)
                             }
                             .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel("Remove \(name)")
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Theme.Colors.brand.opacity(0.12), in: Capsule())

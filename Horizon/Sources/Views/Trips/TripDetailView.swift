@@ -470,7 +470,7 @@ startTime: current.startTime,
     private var header: some View {
         VStack(spacing: 8) {
             Text(current.countdownText)
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(.system(.largeTitle, design: .rounded).weight(.bold))
                 .foregroundStyle(current.isSomeday ? .purple : Theme.Colors.brand)
             Text(TripFormat.dateRange(current.departDate, current.returnDate))
                 .font(.headline).foregroundStyle(.secondary)
@@ -546,6 +546,7 @@ startTime: current.startTime,
                         }
                     }
                 } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                .accessibilityLabel("Add booking")
             }
 
             if detail.reservations.isEmpty {
@@ -584,6 +585,7 @@ startTime: current.startTime,
                         activity: nil, fromDayID: nil,
                         date: current.departDate ?? detail.itineraryTimeline.first?.date ?? Date())
                 } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                .accessibilityLabel("Add activity")
             }
 
             if !detail.hasItinerary {

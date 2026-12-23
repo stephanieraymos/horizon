@@ -208,6 +208,8 @@ struct ExpenseEditView: View {
                                     .foregroundStyle(involved.contains(member.id) ? Theme.Colors.brand : .secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Split with \(member.name)")
+                            .accessibilityAddTraits(involved.contains(member.id) ? .isSelected : [])
                             Text(member.name)
                             Spacer()
                             if involved.contains(member.id) {

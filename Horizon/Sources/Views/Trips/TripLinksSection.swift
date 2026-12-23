@@ -37,6 +37,7 @@ struct TripLinksSection: View {
                 Button { showAdd = true } label: {
                     Image(systemName: "plus.circle.fill").font(.title3)
                 }
+                .accessibilityLabel("Add link")
                 .tint(Theme.Colors.brand)
             }
 

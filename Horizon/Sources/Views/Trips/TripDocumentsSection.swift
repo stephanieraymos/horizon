@@ -30,6 +30,7 @@ struct TripDocumentsSection: View {
                     Button("Photo / image", systemImage: "photo") { showPhotoPicker = true }
                     Button("File (PDF…)", systemImage: "doc") { showFileImporter = true }
                 } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                    .accessibilityLabel("Add document")
                     .tint(Theme.Colors.brand)
             }
 

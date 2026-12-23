@@ -301,15 +301,18 @@ struct FormatPopoverContent: View {
                 Image(systemName: "bold").frame(width: 28, height: 28)
             }
             .help("Bold")
+            .accessibilityLabel("Bold")
             Button { onCommand(.italic) } label: {
                 Image(systemName: "italic").frame(width: 28, height: 28)
             }
             .help("Italic")
+            .accessibilityLabel("Italic")
             Divider().frame(height: 18).padding(.horizontal, 2)
             Button { onCommand(.color(nil)) } label: {
                 Image(systemName: "textformat").frame(width: 28, height: 28)
             }
             .help("Default color")
+            .accessibilityLabel("Default colour")
             ForEach(BlockTextColor.allCases, id: \.hex) { c in
                 Button { onCommand(.color(c.hex)) } label: {
                     Circle().fill(Color(hex: c.hex) ?? .primary)

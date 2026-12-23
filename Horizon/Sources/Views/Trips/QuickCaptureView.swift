@@ -177,6 +177,8 @@ struct QuickCaptureView: View {
                 .foregroundStyle(include.wrappedValue ? Theme.Colors.brand : .secondary)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Include")
+        .accessibilityAddTraits(include.wrappedValue ? .isSelected : [])
     }
 
     private func personMenu(_ memberID: Binding<UUID?>) -> some View {
@@ -209,6 +211,7 @@ struct QuickCaptureView: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove due date")
             } else {
                 Button("Add due date") {
                     dueDate.wrappedValue = trip.departDate ?? Date()

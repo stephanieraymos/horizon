@@ -40,9 +40,7 @@ struct PlacesView: View {
         .navigationTitle("Places")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { if let fid = family.familyID { newPlace = Place(familyID: fid, name: "") } } label: {
-                    Image(systemName: "plus")
-                }
+                Button("Add place", systemImage: "plus") { if let fid = family.familyID { newPlace = Place(familyID: fid, name: "") } }
             }
         }
         .sheet(item: $newPlace) { PlaceDetailView(place: $0, isNew: true) }

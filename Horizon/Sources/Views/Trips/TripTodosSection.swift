@@ -55,6 +55,7 @@ struct TripTodosSection: View {
                 Button { showAdd = true } label: {
                     Image(systemName: "plus.circle.fill").font(.title3)
                 }
+                .accessibilityLabel("Add to-do")
                 .tint(Theme.Colors.brand)
             }
 

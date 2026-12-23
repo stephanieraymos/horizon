@@ -6,6 +6,8 @@ struct PersonAvatar: View {
     let name: String
     let avatarURL: String?
     var size: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    private var s: CGFloat { size * min(scale, 1.4) }
 
     var body: some View {
         Group {
@@ -16,7 +18,7 @@ struct PersonAvatar: View {
                 initials
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: s, height: s)
         .clipShape(Circle())
     }
 
@@ -24,7 +26,7 @@ struct PersonAvatar: View {
         Circle().fill(Theme.Colors.brand.opacity(0.18))
             .overlay(
                 Text(initialsText)
-                    .font(.system(size: size * 0.4, weight: .semibold))
+                    .font(.system(size: s * 0.4, weight: .semibold))
                     .foregroundStyle(Theme.Colors.brand)
             )
     }

@@ -106,6 +106,7 @@ struct TravelerProfileEditView: View {
                             loyalty.append(LoyaltyProgram(program: prog, number: num))
                             newProgram = ""; newNumber = ""
                         } label: { Image(systemName: "plus.circle.fill") }
+                        .accessibilityLabel("Add loyalty program")
                         .disabled(newProgram.trimmingCharacters(in: .whitespaces).isEmpty
                                   || newNumber.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

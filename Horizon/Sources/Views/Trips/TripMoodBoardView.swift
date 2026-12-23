@@ -122,6 +122,7 @@ struct TripMoodBoardView: View {
                     Text(tag)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
+                        // Deliberately frosted chip over a photo, not glassSurface (owner decision, #20).
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(4)
                 }

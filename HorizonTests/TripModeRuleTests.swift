@@ -1,4 +1,5 @@
 import XCTest
+import AppShellKit
 @testable import Horizon
 
 /// horizon#22: the pure Trip Mode rule. Days are "yyyy-MM-dd" keys; nothing here compares a `Date`.

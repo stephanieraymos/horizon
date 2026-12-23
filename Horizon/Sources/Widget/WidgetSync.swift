@@ -1,4 +1,5 @@
 import Foundation
+import AppShellKit
 #if canImport(WidgetKit)
 import WidgetKit
 #endif

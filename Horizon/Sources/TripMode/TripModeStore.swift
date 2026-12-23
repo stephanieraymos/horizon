@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Supabase
+import AppShellKit
 
 /// What Trip Mode knows beyond the trips themselves (horizon#22): the signed-in member's own early
 /// start / early end per trip (`fam_trip_mode_overrides`) and the family's attendee rows, which
@@ -58,23 +59,13 @@ final class TripModeStore {
     /// `travelers`, ignoring case and surrounding space, OR they have a non-declined attendee row).
     /// The same test Carousel uses for "traveller", plus "declined means not away".
     static func isTraveller(trip: Trip, me: FamilyMember, attendees: [TripAttendee]) -> Bool {
-        let mine = attendees.filter { $0.tripID == trip.id && isMe($0, me) }
-        if mine.contains(where: { $0.status == .declined }) { return false }
-        if !mine.isEmpty { return true }
-        let name = normalized(me.name)
-        guard !name.isEmpty else { return false }
-        return (trip.travelers ?? []).contains { normalized($0) == name }
-    }
-
-    private static func isMe(_ row: TripAttendee, _ me: FamilyMember) -> Bool {
-        if let id = row.memberID { return id == me.id }
-        guard let n = row.name else { return false }
-        let name = normalized(me.name)
-        return !name.isEmpty && normalized(n) == name
-    }
-
-    private static func normalized(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let id = trip.id.uuidString
+        return TripModeTraveller.isTraveller(
+            tripID: id, travelers: trip.travelers, memberID: me.id, memberName: me.name,
+            attendees: attendees.filter { $0.tripID == trip.id }.map {
+                TripModeAttendee(tripID: id, memberID: $0.memberID, name: $0.name,
+                                 isDeclined: $0.status == .declined)
+            })
     }
 
     // MARK: Load

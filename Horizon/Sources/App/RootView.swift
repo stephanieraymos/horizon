@@ -98,7 +98,7 @@ struct RootView: View {
         .task(id: auth.userID) {
             #if DEBUG
             if DemoMode.isActive {
-                DemoMode.seed(family: family, trips: trips, events: events)
+                DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode)
                 return
             }
             #endif

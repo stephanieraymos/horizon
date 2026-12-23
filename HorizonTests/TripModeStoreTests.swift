@@ -57,3 +57,21 @@ final class TripModeStoreTests: XCTestCase {
         XCTAssertTrue(obj["ends_on"] is NSNull)
     }
 }
+
+#if DEBUG
+/// `-HorizonDemo` state comes from the real rule over the demo trips, not a hard-coded answer.
+@MainActor
+final class TripModeDemoTests: XCTestCase {
+    func testDemoSeedPutsMemberAwayOnTheTahoeTripThroughTheRule() throws {
+        let family = FamilyStore(), trips = TripsStore(), events = EventsStore(), mode = TripModeStore()
+        XCTAssertEqual(mode.state(trips: trips, family: family), .unknown)
+
+        DemoMode.seed(family: family, trips: trips, events: events, tripMode: mode)
+        let away = try XCTUnwrap(mode.state(trips: trips, family: family).away)
+        let tahoe = try XCTUnwrap(trips.trips.first { $0.name == "Tahoe weekend" })
+        XCTAssertEqual(away.tripID, tahoe.id.uuidString)
+        XCTAssertEqual(away.dayNumber, 2)   // under way since yesterday, back in two days
+        XCTAssertEqual(away.totalDays, 4)
+    }
+}
+#endif

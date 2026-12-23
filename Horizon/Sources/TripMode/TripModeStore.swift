@@ -124,6 +124,18 @@ final class TripModeStore {
         lastLoadFailure = nil
     }
 
+    #if DEBUG
+    /// `-HorizonDemo`: mark the store loaded with no overrides, so the state comes from the SAME
+    /// `TripModeRule` over the demo trips. No network. The demo member is a traveller through the
+    /// demo trip's `travelers` names.
+    func seedForDemo() {
+        overrides = []
+        attendees = []
+        lastLoadFailure = nil
+        hasLoaded = true
+    }
+    #endif
+
     // MARK: Actions (each reports its own failure; true = done)
 
     /// Start Trip Mode today, before the planned departure. Clears an earlier "end" for this trip.
@@ -145,6 +157,9 @@ final class TripModeStore {
     @discardableResult
     func backToTripDates(_ trip: Trip) async -> Bool {
         guard override(for: trip.id) != nil else { return true }
+        #if DEBUG
+        if DemoMode.isActive { overrides.removeAll { $0.tripID == trip.id }; return true }
+        #endif
         let epoch = LoadEpoch.current
         do {
             // Zero deleted rows is fine here: it is already gone (another device, or never saved).
@@ -161,6 +176,13 @@ final class TripModeStore {
     }
 
     private func save(_ trip: Trip, startsOn: String?, endsOn: String?, action: String) async -> Bool {
+        #if DEBUG
+        if DemoMode.isActive {   // local state only: no session, no write
+            overrides.removeAll { $0.tripID == trip.id }
+            overrides.append(TripModeOverrideRow(id: UUID(), tripID: trip.id, startsOn: startsOn, endsOn: endsOn))
+            return true
+        }
+        #endif
         guard let userID = supabase.auth.currentUser?.id else {
             ActionErrors.shared.report("Couldn't \(action). You're signed out.")
             return false

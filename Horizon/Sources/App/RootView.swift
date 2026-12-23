@@ -46,6 +46,7 @@ struct RootView: View {
     @Environment(PackingTemplatesStore.self) private var packingTemplates
     @Environment(TravelerProfilesStore.self) private var travelerProfiles
     @Environment(DashboardStore.self) private var dashboard
+    @Environment(TripModeStore.self) private var tripMode
     @Environment(DeepLinkRouter.self) private var deepLink
     @Environment(\.scenePhase) private var scenePhase
 
@@ -163,7 +164,7 @@ struct RootView: View {
         await loadAll(joining: true)
         // 42501: the requests ran without a live token. Refresh once and retry,
         // never on the old flight; nothing was blanked or stamped loaded.
-        let denied = [trips.lastLoadFailure, events.lastLoadFailure, family.lastLoadFailure]
+        let denied = [trips.lastLoadFailure, events.lastLoadFailure, family.lastLoadFailure, tripMode.lastLoadFailure]
             .compactMap { $0 }
             .first { SessionRules.isPermissionDenied($0) }
         if let denied, await auth.recoverFromPermissionDenied(denied) {
@@ -177,13 +178,15 @@ struct RootView: View {
             async let t: Void = trips.refreshIfStale()
             async let n: Void = travelNotes.refreshIfStale()
             async let e: Void = events.refreshIfStale()
-            _ = await (f, t, n, e)
+            async let m: Void = tripMode.refreshIfStale()
+            _ = await (f, t, n, e, m)
         } else {
             async let f: Void = family.load(joining: false)
             async let t: Void = trips.load(joining: false)
             async let n: Void = travelNotes.load(joining: false)
             async let e: Void = events.load(joining: false)
-            _ = await (f, t, n, e)
+            async let m: Void = tripMode.load(joining: false)
+            _ = await (f, t, n, e, m)
         }
     }
 
@@ -200,6 +203,7 @@ struct RootView: View {
         packingTemplates.resetForAccountChange()
         travelerProfiles.resetForAccountChange()
         dashboard.resetForAccountChange()
+        tripMode.resetForAccountChange()   // overrides and attendee rows of the old account
         continuity.resetForAccountChange() // open editor, queued sheets, pushes, the Notes draft
         ActionErrors.shared.clear()
         WidgetSync.clear()                 // the widget must not keep the old account's plans

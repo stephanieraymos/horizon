@@ -8,6 +8,7 @@ struct TripDetailView: View {
     @Environment(FamilyStore.self) private var family
     @Environment(TravelerProfilesStore.self) private var travelerProfiles
     @Environment(EventsStore.self) private var events
+    @Environment(TripModeStore.self) private var tripMode
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Absent when hosted outside `MainTabView` (RootView's deep-link sheet).
@@ -127,6 +128,7 @@ struct TripDetailView: View {
             }
             if !passportWarnings.isEmpty { passportCallout }
             overview
+            TripModeCard(trip: current)
             if includesMapAndPlaces { mapAndPlaces }
             TripWeatherSection(
                 trip: current,
@@ -232,6 +234,7 @@ struct TripDetailView: View {
             }
         }
         .task { await detail.load() }
+        .task { await tripMode.refreshIfStale() }
         // An editor shown above the shell may have saved through the store of the
         // screen a fold replaced; reload so this one shows it.
         // Only an editor this plan opened: another screen's editor closing is not ours.

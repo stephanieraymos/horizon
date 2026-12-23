@@ -37,8 +37,18 @@ enum WidgetSync {
         }
     }
 
-    static func publish(items: [HorizonWidgetSnapshot.Item]) {
-        write(HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: Date()))
+    /// The Trip Mode field of the snapshot for the trip she is away on, or nil (not away, or not known).
+    static func tripMode(from away: TripModeAway?, trips: [Trip]) -> HorizonWidgetSnapshot.TripMode? {
+        guard let away, let id = UUID(uuidString: away.tripID),
+              let trip = trips.first(where: { $0.id == id }) else { return nil }
+        return HorizonWidgetSnapshot.TripMode(
+            tripID: away.tripID, title: trip.name,
+            startDay: away.window.start, endDay: away.window.end,
+            link: DeepLinkRouter.link(forTrip: id)?.absoluteString)
+    }
+
+    static func publish(items: [HorizonWidgetSnapshot.Item], tripMode: HorizonWidgetSnapshot.TripMode? = nil) {
+        write(HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: Date(), tripMode: tripMode))
     }
 
     static func clear() {

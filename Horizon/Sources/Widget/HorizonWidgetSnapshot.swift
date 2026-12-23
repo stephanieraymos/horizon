@@ -26,11 +26,32 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
         var link: String?
     }
 
+    /// Trip Mode (horizon#22): the trip she is away on. Days are "yyyy-MM-dd" like `Item`, so "Day N
+    /// of M" rolls over at midnight on the widget's own clock. Nil = not away, or not known.
+    struct TripMode: Codable, Equatable {
+        var tripID: String
+        var title: String
+        /// First and last away day, both included.
+        var startDay: String
+        var endDay: String
+        /// `horizon://trip/<uuid>`.
+        var link: String?
+    }
+
     var state: State
     /// Upcoming items, soonest first (the app's Countdown order). Capped at
     /// `maxItems` so the shared file stays tiny.
     var items: [Item]
     var writtenAt: Date
+    /// Optional, so a snapshot written before Trip Mode still decodes.
+    var tripMode: TripMode?
+
+    init(state: State, items: [Item], writtenAt: Date, tripMode: TripMode? = nil) {
+        self.state = state
+        self.items = items
+        self.writtenAt = writtenAt
+        self.tripMode = tripMode
+    }
 
     static let maxItems = 12
     /// Older than this, the widget says "Open Horizon to refresh" under the count.
@@ -58,7 +79,7 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
     static func write(_ snapshot: HorizonWidgetSnapshot,
                       to defaults: UserDefaults? = UserDefaults(suiteName: appGroup)) -> Bool {
         guard let defaults else { return false }
-        if let old = read(from: defaults), old.state == snapshot.state, old.items == snapshot.items,
+        if let old = read(from: defaults), old.state == snapshot.state, old.items == snapshot.items, old.tripMode == snapshot.tripMode,
            Date().timeIntervalSince(old.writtenAt) < staleAfter / 2 {
             return false
         }
@@ -76,6 +97,8 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
         case empty(stale: Bool)
         /// `daysAway` 0 = today; `daysLeft` set while a multi-day plan is under way.
         case countdown(item: Item, daysAway: Int, daysLeft: Int?, stale: Bool)
+        /// Trip Mode is on: "Day `day` of `total`".
+        case tripDay(tripMode: TripMode, day: Int, total: Int, stale: Bool)
     }
 
     /// Picks the first item that hasn't ended by `now` and counts days on the
@@ -89,6 +112,12 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
         func days(to raw: String) -> Int? {
             guard let d = day(raw, calendar: calendar) else { return nil }
             return calendar.dateComponents([.day], from: today, to: d).day
+        }
+        // Trip Mode wins while today is inside its window; outside it (a day on, or a stale
+        // snapshot), the normal countdown shows.
+        if let mode = snapshot.tripMode, let from = days(to: mode.startDay), let to = days(to: mode.endDay),
+           from <= 0, to >= 0 {
+            return .tripDay(tripMode: mode, day: -from + 1, total: to - from + 1, stale: stale)
         }
         for item in snapshot.items {
             guard let away = days(to: item.day) else { continue }
@@ -117,6 +146,11 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
         case 1:  return ("1", "day to go")
         default: return ("\(daysAway)", "days to go")
         }
+    }
+
+    /// The big text and caption for Trip Mode, shared by the widget and its tests.
+    static func tripDayLabels(day: Int, total: Int) -> (big: String, caption: String) {
+        ("Day \(day)", "of \(total)")
     }
 
     /// Midnights after `now` at which the display can change, for the timeline.

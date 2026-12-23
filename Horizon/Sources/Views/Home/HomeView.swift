@@ -9,6 +9,7 @@ struct HomeView: View {
     @Environment(EventsStore.self) private var events
     @Environment(FamilyStore.self) private var family
     @Environment(DashboardStore.self) private var dashboard
+    @Environment(TripModeStore.self) private var tripMode
     @AppStorage("notifications.enabled") private var notificationsEnabled = true
     @AppStorage("events.showBirthdays") private var showBirthdays = true
     @AppStorage("events.showHolidays") private var showHolidays = true
@@ -75,7 +76,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    if let trip = nextTrip {
+                    if let trip = heroTrip {
                         nextTripCard(trip)
                     }
                     if useTwoColumns {
@@ -149,11 +150,12 @@ struct HomeView: View {
             if dates.dates.isEmpty { await dates.load() }
             await events.refreshIfStale()
             await family.refreshIfStale()
+            await tripMode.refreshIfStale()
             await dashboard.loadIfStale()
             await syncNotificationsIfNeeded()
         }
         .refreshable {
-            await trips.load(joining: false); await dates.load(); await events.load(joining: false); await dashboard.load()
+            await trips.load(joining: false); await dates.load(); await events.load(joining: false); await tripMode.load(joining: false); await dashboard.load()
         }
     }
 
@@ -165,6 +167,17 @@ struct HomeView: View {
     }
 
     private var nextTrip: Trip? { trips.upcoming.first }
+
+    /// Trip Mode for today (horizon#22). `unknown` while anything it reads is loading or failed.
+    private var tripModeAway: TripModeAway? { tripMode.state(trips: trips, family: family).away }
+
+    /// While Trip Mode is on, the hero is the trip she is on, not the next one to leave.
+    private var heroTrip: Trip? {
+        if let away = tripModeAway, let trip = trips.trips.first(where: { $0.id.uuidString == away.tripID }) {
+            return trip
+        }
+        return nextTrip
+    }
 
     /// Dates scheduled within the next 7 days.
     private var weekDates: [DateNight] {
@@ -185,11 +198,11 @@ struct HomeView: View {
     /// Events one was mostly the trip copies syncCountdown writes, so a trip in
     /// the hero card also appeared underneath it.
     private var comingUp: [Countdown] {
-        Array(allCountdowns.filter { $0.trip?.id == nil || $0.trip?.id != nextTrip?.id }.prefix(4))
+        Array(allCountdowns.filter { $0.trip?.id == nil || $0.trip?.id != heroTrip?.id }.prefix(4))
     }
 
     private var isEmpty: Bool {
-        nextTrip == nil && dashboard.upcomingReservations.isEmpty && weekDates.isEmpty
+        heroTrip == nil && dashboard.upcomingReservations.isEmpty && weekDates.isEmpty
             && comingUp.isEmpty
     }
 
@@ -220,9 +233,17 @@ struct HomeView: View {
                 }
 
                 HStack {
-                    Label(tripCountdownText(trip), systemImage: "timer")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.brand)
+                    if let away = tripModeAway, away.tripID == trip.id.uuidString {
+                        Label("Day \(away.dayNumber) of \(away.totalDays)", systemImage: "airplane.departure")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.Colors.brand)
+                            .contentTransition(.numericText())
+                            .accessibilityLabel("Trip Mode on, day \(away.dayNumber) of \(away.totalDays)")
+                    } else {
+                        Label(tripCountdownText(trip), systemImage: "timer")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.Colors.brand)
+                    }
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                 }

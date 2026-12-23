@@ -152,4 +152,90 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(items[0].endDay, HorizonWidgetSnapshot.dayString(back))
         XCTAssertEqual(items[0].link, "horizon://trip/\(trip.id.uuidString)")
     }
+
+    // MARK: Trip Mode (horizon#22)
+
+    private func mode(_ start: String, _ end: String) -> HorizonWidgetSnapshot.TripMode {
+        .init(tripID: "t", title: "Maui", startDay: start, endDay: end, link: "horizon://trip/t")
+    }
+
+    private func snap(_ items: [HorizonWidgetSnapshot.Item] = [], mode: HorizonWidgetSnapshot.TripMode?,
+                      writtenAt: Date) -> HorizonWidgetSnapshot {
+        HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: writtenAt, tripMode: mode)
+    }
+
+    func testTripDayCountsFromTheFirstAwayDayAndRollsOverAtMidnight() {
+        let m = mode("2026-12-20", "2026-12-24")
+        let s = snap([item("Dinner", "2026-12-22")], mode: m, writtenAt: at(2026, 12, 20))
+        XCTAssertEqual(HorizonWidgetSnapshot.display(s, at: at(2026, 12, 20), calendar: cal),
+                       .tripDay(tripMode: m, day: 1, total: 5, stale: false))
+        XCTAssertEqual(HorizonWidgetSnapshot.display(s, at: at(2026, 12, 22, 23), calendar: cal),
+                       .tripDay(tripMode: m, day: 3, total: 5, stale: false))
+        // A snapshot older than the stale window is marked stale but still rolls over.
+        let fresh = snap([item("Dinner", "2026-12-22")], mode: m, writtenAt: at(2026, 12, 24))
+        // The return day is still away; the next one falls back to the countdown.
+        XCTAssertEqual(HorizonWidgetSnapshot.display(fresh, at: at(2026, 12, 24, 23), calendar: cal),
+                       .tripDay(tripMode: m, day: 5, total: 5, stale: false))
+        XCTAssertEqual(HorizonWidgetSnapshot.display(fresh, at: at(2026, 12, 25), calendar: cal), .empty(stale: false))
+    }
+
+    func testTripDayIsNotShownBeforeItsFirstDayOrWithoutTheField() {
+        let m = mode("2026-12-20", "2026-12-24")
+        let early = snap([item("Maui", "2026-12-20")], mode: m, writtenAt: at(2026, 12, 18))
+        guard case .countdown = HorizonWidgetSnapshot.display(early, at: at(2026, 12, 19), calendar: cal)
+        else { return XCTFail("the day before: still a countdown") }
+        guard case .countdown = HorizonWidgetSnapshot.display(snap([item("Maui", "2026-12-20")], mode: nil, writtenAt: at(2026, 12, 20)),
+                                                              at: at(2026, 12, 20), calendar: cal)
+        else { return XCTFail("no field, no Trip Mode") }
+    }
+
+    func testTripDayLabels() {
+        XCTAssertEqual(HorizonWidgetSnapshot.tripDayLabels(day: 2, total: 5).big, "Day 2")
+        XCTAssertEqual(HorizonWidgetSnapshot.tripDayLabels(day: 2, total: 5).caption, "of 5")
+    }
+
+    func testAnOldSnapshotWithoutTripModeStillDecodes() throws {
+        let old = #"{"state":"ready","items":[],"writtenAt":0}"#
+        let decoded = try JSONDecoder().decode(HorizonWidgetSnapshot.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.tripMode)
+    }
+
+    func testWriteNoticesATripModeChange() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "WidgetSnapshotTests.\(UUID().uuidString)"))
+        let items = [item("Maui", "2026-12-20")]
+        XCTAssertTrue(HorizonWidgetSnapshot.write(snap(items, mode: nil, writtenAt: Date()), to: defaults))
+        XCTAssertFalse(HorizonWidgetSnapshot.write(snap(items, mode: nil, writtenAt: Date()), to: defaults))
+        let on = mode("2026-12-20", "2026-12-24")
+        XCTAssertTrue(HorizonWidgetSnapshot.write(snap(items, mode: on, writtenAt: Date()), to: defaults),
+                      "same items, Trip Mode turned on: must write and reload")
+        XCTAssertFalse(HorizonWidgetSnapshot.write(snap(items, mode: on, writtenAt: Date()), to: defaults))
+        XCTAssertTrue(HorizonWidgetSnapshot.write(snap(items, mode: nil, writtenAt: Date()), to: defaults),
+                      "Trip Mode turned off: must write too")
+        XCTAssertNil(HorizonWidgetSnapshot.read(from: defaults)?.tripMode)
+    }
+
+    @MainActor
+    func testWidgetFieldComesFromTheAwayTripOnly() {
+        let trip = Trip(familyID: UUID(), name: "Maui", kind: .trip)
+        let w = TripModeWindow(tripID: trip.id.uuidString, plannedStart: "2026-12-20", plannedEnd: "2026-12-24",
+                               start: "2026-12-18", end: "2026-12-24")
+        let field = WidgetSync.tripMode(from: TripModeAway(dayNumber: 2, totalDays: 7, window: w), trips: [trip])
+        XCTAssertEqual(field?.title, "Maui")
+        XCTAssertEqual(field?.startDay, "2026-12-18")
+        XCTAssertEqual(field?.link, "horizon://trip/\(trip.id.uuidString)")
+        XCTAssertNil(WidgetSync.tripMode(from: nil, trips: [trip]))
+    }
+
+    @MainActor
+    func testUnknownTripModeCarriesThePreviousFieldForward() {
+        let trip = Trip(familyID: UUID(), name: "Maui", kind: .trip)
+        let prev = mode("2026-12-20", "2026-12-24")
+        XCTAssertEqual(WidgetSync.tripModeField(state: .unknown, trips: [trip], previous: prev), prev)
+        XCTAssertNil(WidgetSync.tripModeField(state: .unknown, trips: [trip], previous: nil))
+        XCTAssertNil(WidgetSync.tripModeField(state: .home, trips: [trip], previous: prev), "home clears it")
+        let w = TripModeWindow(tripID: trip.id.uuidString, plannedStart: "2026-12-20", plannedEnd: "2026-12-24",
+                               start: "2026-12-20", end: "2026-12-24")
+        let away = TripModeState.away(TripModeAway(dayNumber: 1, totalDays: 5, window: w))
+        XCTAssertEqual(WidgetSync.tripModeField(state: away, trips: [trip], previous: nil)?.title, "Maui")
+    }
 }

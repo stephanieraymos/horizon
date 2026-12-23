@@ -37,8 +37,29 @@ enum WidgetSync {
         }
     }
 
-    static func publish(items: [HorizonWidgetSnapshot.Item]) {
-        write(HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: Date()))
+    /// The Trip Mode field of the snapshot for the trip she is away on, or nil (not away, or not known).
+    static func tripMode(from away: TripModeAway?, trips: [Trip]) -> HorizonWidgetSnapshot.TripMode? {
+        guard let away, let id = UUID(uuidString: away.tripID),
+              let trip = trips.first(where: { $0.id == id }) else { return nil }
+        return HorizonWidgetSnapshot.TripMode(
+            tripID: away.tripID, title: trip.name,
+            startDay: away.window.start, endDay: away.window.end,
+            link: DeepLinkRouter.link(forTrip: id)?.absoluteString)
+    }
+
+    /// Unknown never removes a field already published (a failed load must not blank the widget);
+    /// home removes it; away replaces it.
+    static func tripModeField(state: TripModeState, trips: [Trip],
+                              previous: HorizonWidgetSnapshot.TripMode?) -> HorizonWidgetSnapshot.TripMode? {
+        switch state {
+        case .unknown:       return previous
+        case .home:          return nil
+        case .away(let a):   return tripMode(from: a, trips: trips)
+        }
+    }
+
+    static func publish(items: [HorizonWidgetSnapshot.Item], tripMode: HorizonWidgetSnapshot.TripMode? = nil) {
+        write(HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: Date(), tripMode: tripMode))
     }
 
     static func clear() {

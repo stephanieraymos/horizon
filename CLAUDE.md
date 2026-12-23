@@ -435,3 +435,12 @@ differently, since focus is a fraction of the spare area, not a point.
 
 ## Layout trap: scaled decorative images never go in a ZStack beside content (2026-12-22)
 A `@ScaledMetric`-sized watermark/backdrop symbol placed as a ZStack sibling of card content widens the whole card at accessibility sizes (a ZStack takes its widest child, `.frame(maxWidth: .infinity)` does not clamp it), so the content is centred and clipped on both sides. Put decorative images in `.overlay`/`.background` of the sized view instead (fixed in `CountdownCard.tintFill` and `PeriodCard.backdrop`, horizon#20). Check at `accessibility-extra-extra-extra-large`, not only `large`.
+
+## Trip Mode traps (horizon#22, 2026-12-23)
+
+- **Upsert with explicit nulls.** `fam_trip_mode_overrides` is upserted on `user_id,trip_id`; an omitted key keeps the old value on conflict. `TripModeOverrideWrite` encodes `encodeNil` for a cleared side. Do not switch it to synthesized Encodable.
+- **Unknown is not home.** Until overrides, trips, family and `currentMember` have all loaded, or after a failed load, `TripModeStore.state` is `.unknown`. Never treat it as "not away", and never publish or clear anything from it.
+- **No `Date` comparison.** Days are "yyyy-MM-dd" keys compared as civil-day ordinals (`TripModeDay`); `Date >=`/`<=` crashes on the iOS 27.2 simulator, and the rule has to be the same on the widget's clock.
+- **The widget carries the last `tripMode` when unknown** (`WidgetSync.tripModeField`): unknown never removes the field and never causes a reload; only `.home` clears it. The widget is not gated on Trip Mode having loaded.
+- **The widget is hidden in StandBy and on the Lock Screen by design** (`.disfavoredLocations`, `.privacySensitive()`): the trip name and "Day N" must not show on a locked device. Trip Mode appears in no notification, Spotlight item or intent.
+- Writes end in `.select("id")` and, except Back to trip dates (zero rows = already gone), a zero-row result is a refusal; every write is followed by `load(joining: false)`.

@@ -22,6 +22,8 @@ struct NextUpWidget: Widget {
         .configurationDisplayName("Next Up")
         .description("Days until your next trip or countdown.")
         .supportedFamilies([.systemSmall])
+        // The trip name and "Day N" say where she is: not on a locked device.
+        .disfavoredLocations([.standBy, .lockScreen], for: [.systemSmall])
     }
 }
 
@@ -30,8 +32,11 @@ struct NextUpEntry: TimelineEntry {
     let display: HorizonWidgetSnapshot.Display
 
     var link: URL? {
-        if case .countdown(let item, _, _, _) = display, let raw = item.link { return URL(string: raw) }
-        return nil
+        switch display {
+        case .countdown(let item, _, _, _): return item.link.flatMap { URL(string: $0) }
+        case .tripDay(let mode, _, _, _):   return mode.link.flatMap { URL(string: $0) }
+        default:                            return nil
+        }
     }
 }
 
@@ -89,7 +94,51 @@ struct NextUpView: View {
                     detail: stale ? "Open Horizon to refresh." : "Plan something in Horizon.")
         case .countdown(let item, let daysAway, let daysLeft, let stale):
             countdown(item: item, daysAway: daysAway, daysLeft: daysLeft, stale: stale)
+        case .tripDay(let mode, let day, let total, let stale):
+            tripDay(mode: mode, day: day, total: total, stale: stale)
         }
+    }
+
+    private func tripDay(mode: HorizonWidgetSnapshot.TripMode, day: Int, total: Int, stale: Bool) -> some View {
+        let labels = HorizonWidgetSnapshot.tripDayLabels(day: day, total: total)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: "airplane.departure")
+                Text("TRIP MODE").lineLimit(1)
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+
+            Spacer(minLength: 0)
+
+            Text(labels.big)
+                // Fixed size on purpose, like the countdown numeral: a graphic on a fixed canvas.
+                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .contentTransition(.numericText())
+            Text(labels.caption)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+
+            Text(mode.title)
+                .font(.headline)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+
+            if stale {
+                Text("Open Horizon to refresh")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .privacySensitive()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Trip Mode on, day \(day) of \(total), \(mode.title)")
     }
 
     private func countdown(item: HorizonWidgetSnapshot.Item, daysAway: Int, daysLeft: Int?, stale: Bool) -> some View {

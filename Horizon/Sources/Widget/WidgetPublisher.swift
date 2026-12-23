@@ -39,6 +39,7 @@ struct WidgetPublisher: View {
     @Environment(FamilyStore.self) private var family
     @Environment(TripsStore.self) private var trips
     @Environment(EventsStore.self) private var events
+    @Environment(TripModeStore.self) private var tripMode
     @AppStorage("events.showBirthdays") private var showBirthdays = true
     @AppStorage("events.showHolidays") private var showHolidays = true
     @Environment(\.scenePhase) private var scenePhase
@@ -46,7 +47,7 @@ struct WidgetPublisher: View {
     private enum Output: Equatable {
         case signedOut
         case waiting
-        case items([HorizonWidgetSnapshot.Item])
+        case items([HorizonWidgetSnapshot.Item], HorizonWidgetSnapshot.TripMode?)
     }
 
     private var output: Output {
@@ -64,7 +65,11 @@ struct WidgetPublisher: View {
             trips: trips.trips, events: events.events, birthdays: family.birthdayEvents,
             destinationName: { trips.destination(for: $0)?.name ?? $0.destination?.nilIfBlank },
             showBirthdays: showBirthdays, showHolidays: showHolidays)
-        return .items(WidgetSync.items(from: list))
+        // Not gated on Trip Mode having loaded: a failed load is `unknown`, which carries the last
+        // published field forward (never blanks it, never reloads on its own); the countdowns still show.
+        let mode = WidgetSync.tripModeField(state: tripMode.state(trips: trips, family: family),
+                                            trips: trips.trips, previous: HorizonWidgetSnapshot.read()?.tripMode)
+        return .items(WidgetSync.items(from: list), mode)
     }
 
     var body: some View {
@@ -83,7 +88,7 @@ struct WidgetPublisher: View {
         switch out {
         case .signedOut:        WidgetSync.clear()
         case .waiting:          break
-        case .items(let items): WidgetSync.publish(items: items)
+        case .items(let items, let mode): WidgetSync.publish(items: items, tripMode: mode)
         }
     }
 }

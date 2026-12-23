@@ -69,7 +69,7 @@ struct NextUpProvider: TimelineProvider {
 
 // MARK: - Views
 
-private let brand = Color(red: 0.200, green: 0.549, blue: 0.722)
+private let brand = Color.horizonBrand
 
 private struct NextUpBackground: View {
     var body: some View {

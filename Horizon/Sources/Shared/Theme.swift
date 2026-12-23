@@ -3,7 +3,13 @@ import SwiftUI
 enum Theme {
     enum Colors {
         /// Horizon brand — a dusk teal-blue. Matches Assets/AccentColor.
-        static let brand = Color(red: 0.200, green: 0.549, blue: 0.722)
+        static let brand = Color.horizonBrand
+
+        /// PeriodCard backdrops (Month / Year). Dark in BOTH light and dark mode ON PURPOSE:
+        /// white text and the faint moon/globe glyph sit on them, so they must not adapt.
+        static let monthBackdrop = [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
+        static let yearBackdrop = [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)]
+
         static let brandAmber = Color(hex: "#F59E0B") ?? .orange
 
         /// Card / row surface above the grouped background.

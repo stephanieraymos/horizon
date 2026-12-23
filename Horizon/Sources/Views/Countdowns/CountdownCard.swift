@@ -251,9 +251,7 @@ struct PeriodCard: View {
 
     private var backdrop: some View {
         // Overlay, not a sibling: see CountdownCard.tintFill.
-        LinearGradient(colors: period == .month
-                       ? [Color(red: 0.16, green: 0.14, blue: 0.24), Color(red: 0.05, green: 0.05, blue: 0.09)]
-                       : [Color(red: 0.03, green: 0.15, blue: 0.28), Color(red: 0.02, green: 0.04, blue: 0.10)],
+        LinearGradient(colors: period == .month ? Theme.Colors.monthBackdrop : Theme.Colors.yearBackdrop,
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .overlay(alignment: .trailing) {
                 Image(systemName: period == .month ? "moon.fill" : "globe.americas.fill")

@@ -1,5 +1,6 @@
 import SwiftUI
 import MapKit
+import AppShellKit
 
 // MARK: - Result type
 
@@ -128,7 +129,7 @@ struct LocationSearchSheet: View {
                 if isResolving {
                     ProgressView("Looking up location…")
                         .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .glassSurface(in: RoundedRectangle(cornerRadius: 12), fallback: .regularMaterial)
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a place")

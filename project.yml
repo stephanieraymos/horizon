@@ -108,6 +108,7 @@ targets:
           - "Info.plist"
           - "*.entitlements"
       - path: Horizon/Sources/Widget/HorizonWidgetSnapshot.swift
+      - path: Horizon/Sources/Shared/BrandColor.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stephanieraymos.horizon.widget

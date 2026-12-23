@@ -148,7 +148,7 @@ struct ContentBlockRow: View {
                             .foregroundStyle((block.checked ?? false) ? Color.green : .secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Done")
+                    .accessibilityLabel("Completed")
                     .accessibilityAddTraits((block.checked ?? false) ? .isSelected : [])
                     richEditor("To-do", richConfig(size: 16))
                         .frame(maxWidth: .infinity, alignment: .leading)

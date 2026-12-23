@@ -694,7 +694,7 @@ struct ManageCategoriesView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel() }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Add category", systemImage: "plus") { addingNew = true }.horizonToolbarLabel()
+                    Button("Add category", systemImage: "plus") { addingNew = true }
                 }
             }
             .sheet(item: $editing) { cat in CategoryEditView(store: store, category: cat) }

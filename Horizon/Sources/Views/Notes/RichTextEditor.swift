@@ -312,7 +312,7 @@ struct FormatPopoverContent: View {
                 Image(systemName: "textformat").frame(width: 28, height: 28)
             }
             .help("Default color")
-            .accessibilityLabel("Default colour")
+            .accessibilityLabel("Default color")
             ForEach(BlockTextColor.allCases, id: \.hex) { c in
                 Button { onCommand(.color(c.hex)) } label: {
                     Circle().fill(Color(hex: c.hex) ?? .primary)

@@ -344,6 +344,7 @@ struct DateNightEditView: View {
                                         .foregroundStyle(.blue)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Open in Maps")
                             }
                             // Inline remove — swipeActions are blocked by editMode
                             Button {

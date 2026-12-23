@@ -158,13 +158,13 @@ struct BlockFormatBar: View {
             Menu { InlineColorButtons() } label: {
                 Image(systemName: "textformat")
             }
-            .accessibilityLabel("Text colour")
+            .accessibilityLabel("Text color")
         }
         if block.type.supportsBackground {
             Menu { BlockColorButtons(selection: $block.bgColor) } label: {
                 Image(systemName: "highlighter")
             }
-            .accessibilityLabel("Highlight colour")
+            .accessibilityLabel("Highlight color")
         }
         Menu {
             ForEach(ContentBlockType.allCases) { t in

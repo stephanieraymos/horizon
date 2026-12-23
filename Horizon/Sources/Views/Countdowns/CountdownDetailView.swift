@@ -314,7 +314,8 @@ struct CountdownDetailView: View {
         }
     }
 
-    @ScaledMetric(relativeTo: .largeTitle) private var badgeSize: CGFloat = 68
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+    private var badge: CGFloat { 68 * min(scale, 1.4) }
 
     private var header: some View {
         VStack(spacing: 8) {
@@ -328,7 +329,9 @@ struct CountdownDetailView: View {
                         .foregroundStyle(look.tint)
                 }
             }
-            .frame(width: badgeSize, height: badgeSize)
+            // Glyph styles stay; capped so the emoji/symbol cannot outgrow the capped circle.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .frame(width: badge, height: badge)
             .accessibilityHidden(true)
             Text(current.title)
                 .font(.title2.weight(.bold))

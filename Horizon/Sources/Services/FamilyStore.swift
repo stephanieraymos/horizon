@@ -25,6 +25,10 @@ final class FamilyStore {
     /// The same fact, observed (`freshness` is not), so the widget can wait for
     /// birthdays before publishing.
     private(set) var hasLoaded = false
+    #if DEBUG
+    /// `-HorizonDemo`: the seeded roster counts as loaded (Trip Mode waits on it).
+    func markLoadedForDemo() { hasLoaded = true }
+    #endif
 
     /// Loads only when the last SUCCESSFUL load is older than `maxAge`.
     func refreshIfStale(maxAge: TimeInterval = 60) async {

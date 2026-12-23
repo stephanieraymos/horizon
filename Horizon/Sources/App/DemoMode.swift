@@ -14,7 +14,7 @@ enum DemoMode {
     static var isActive: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonDemo") }
 
     @MainActor
-    static func seed(family: FamilyStore, trips: TripsStore, events: EventsStore) {
+    static func seed(family: FamilyStore, trips: TripsStore, events: EventsStore, tripMode: TripModeStore) {
         let familyID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
@@ -53,7 +53,9 @@ enum DemoMode {
         trips.trips = [
             maui,
             Trip(familyID: familyID, name: "Tahoe weekend", kind: .trip, destination: "South Lake Tahoe",
-                 departDate: day(-1), returnDate: day(2), status: .inProgress),
+                 departDate: day(-1), returnDate: day(2),
+                 // She is on this one: Trip Mode (horizon#22) reads it through the real rule.
+                 travelers: ["Stephanie", "Alex"], status: .inProgress),
             Trip(familyID: familyID, name: "Disneyland", kind: .trip, destination: "Anaheim",
                  departDate: day(38), returnDate: day(41), status: .planning),
             {
@@ -72,6 +74,11 @@ enum DemoMode {
                  departDate: day(-40), returnDate: day(-37), status: .done),
             Trip(familyID: familyID, name: "Japan", kind: .trip, destination: "Tokyo"),
         ]
+
+        // Trip Mode waits on trips, family and its own store; seeded data is loaded data.
+        trips.hasLoaded = true
+        family.markLoadedForDemo()
+        tripMode.seedForDemo()
 
         events.replaceForDemo([
             FamilyEvent(id: UUID(), familyID: familyID, title: "Our anniversary",

@@ -225,4 +225,17 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(field?.link, "horizon://trip/\(trip.id.uuidString)")
         XCTAssertNil(WidgetSync.tripMode(from: nil, trips: [trip]))
     }
+
+    @MainActor
+    func testUnknownTripModeCarriesThePreviousFieldForward() {
+        let trip = Trip(familyID: UUID(), name: "Maui", kind: .trip)
+        let prev = mode("2026-12-20", "2026-12-24")
+        XCTAssertEqual(WidgetSync.tripModeField(state: .unknown, trips: [trip], previous: prev), prev)
+        XCTAssertNil(WidgetSync.tripModeField(state: .unknown, trips: [trip], previous: nil))
+        XCTAssertNil(WidgetSync.tripModeField(state: .home, trips: [trip], previous: prev), "home clears it")
+        let w = TripModeWindow(tripID: trip.id.uuidString, plannedStart: "2026-12-20", plannedEnd: "2026-12-24",
+                               start: "2026-12-20", end: "2026-12-24")
+        let away = TripModeState.away(TripModeAway(dayNumber: 1, totalDays: 5, window: w))
+        XCTAssertEqual(WidgetSync.tripModeField(state: away, trips: [trip], previous: nil)?.title, "Maui")
+    }
 }

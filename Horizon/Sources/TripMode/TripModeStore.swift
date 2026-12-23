@@ -136,6 +136,8 @@ final class TripModeStore {
     @discardableResult
     func endNow(_ trip: Trip, today: String = TripModeDay.key(for: Date())) async -> Bool {
         guard let yesterday = TripModeDay.adding(-1, to: today) else { return false }
+        // Carry the CURRENT early start, not a copy that may be out of date.
+        await load(joining: false)
         return await save(trip, startsOn: override(for: trip.id)?.startsOn, endsOn: yesterday, action: "end Trip Mode")
     }
 
@@ -143,12 +145,14 @@ final class TripModeStore {
     @discardableResult
     func backToTripDates(_ trip: Trip) async -> Bool {
         guard override(for: trip.id) != nil else { return true }
+        let epoch = LoadEpoch.current
         do {
-            let rows: [WrittenRow] = try await supabase.from("fam_trip_mode_overrides").delete()
+            // Zero deleted rows is fine here: it is already gone (another device, or never saved).
+            let _: [WrittenRow] = try await supabase.from("fam_trip_mode_overrides").delete()
                 .eq("trip_id", value: trip.id).select("id").execute().value
-            try WrittenRows.require(rows)
             flight.noteWrite()
-            overrides.removeAll { $0.tripID == trip.id }
+            if LoadFlight.isCurrent(epoch) { overrides.removeAll { $0.tripID == trip.id } }
+            await load(joining: false)
             return true
         } catch {
             ActionErrors.shared.report("go back to the trip dates", error)
@@ -161,6 +165,7 @@ final class TripModeStore {
             ActionErrors.shared.report("Couldn't \(action). You're signed out.")
             return false
         }
+        let epoch = LoadEpoch.current
         let row = TripModeOverrideWrite(userID: userID, tripID: trip.id, startsOn: startsOn, endsOn: endsOn)
         do {
             // Refused by RLS = 2xx with no rows, which must not look saved.
@@ -168,8 +173,12 @@ final class TripModeStore {
                 .upsert(row, onConflict: "user_id,trip_id").select("id").execute().value
             try WrittenRows.require(rows)
             flight.noteWrite()
-            overrides.removeAll { $0.tripID == trip.id }
-            overrides.append(TripModeOverrideRow(id: rows[0].id, tripID: trip.id, startsOn: startsOn, endsOn: endsOn))
+            // A sign-out or account switch during the write: touch nothing of the new account's state.
+            if LoadFlight.isCurrent(epoch) {
+                overrides.removeAll { $0.tripID == trip.id }
+                overrides.append(TripModeOverrideRow(id: rows[0].id, tripID: trip.id, startsOn: startsOn, endsOn: endsOn))
+            }
+            await load(joining: false)
             return true
         } catch {
             ActionErrors.shared.report(action, error)

@@ -19,7 +19,7 @@ struct TripModeCard: View {
         case hidden
         case notTraveller
         case away(day: Int, of: Int)
-        /// Another, shorter trip inside this one is the one Trip Mode follows today.
+        /// Another trip she is on (shorter, or overlapping) is the one Trip Mode follows today.
         case followingInnerTrip
         case canStart
         case endedEarly
@@ -31,7 +31,14 @@ struct TripModeCard: View {
               tripMode.hasLoaded, trips.hasLoaded, family.hasLoaded,
               let me = family.currentMember else { return .hidden }
         let candidate = tripMode.candidate(trip, me: me)
-        guard candidate.isTraveller else { return .notTraveller }
+        guard candidate.isTraveller else {
+            // Only worth saying while Trip Mode could be on for this trip: under way, or about to start.
+            guard let start = candidate.startDay,
+                  let toStart = TripModeDay.daysBetween(today, start), toStart <= TripModeRule.maxEarlyStartDays,
+                  let toEnd = TripModeDay.daysBetween(today, candidate.endDay ?? start), toEnd >= 0
+            else { return .hidden }
+            return .notTraveller
+        }
         let override = tripMode.override(for: trip.id)
         let state = tripMode.state(trips: trips, family: family, today: today)
         guard let window = TripModeRule.window(for: candidate, override: override?.days) else {
@@ -71,7 +78,7 @@ struct TripModeCard: View {
             }
         case .followingInnerTrip:
             card {
-                Text("Trip Mode is following a shorter trip inside this one today.")
+                Text("Another trip you're on is under way, so Trip Mode is following that one today.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 backToDates
             }

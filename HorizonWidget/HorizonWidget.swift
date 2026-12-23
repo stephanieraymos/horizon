@@ -22,6 +22,8 @@ struct NextUpWidget: Widget {
         .configurationDisplayName("Next Up")
         .description("Days until your next trip or countdown.")
         .supportedFamilies([.systemSmall])
+        // The trip name and "Day N" say where she is: not on a locked device.
+        .disfavoredLocations([.standBy, .lockScreen], for: [.systemSmall])
     }
 }
 
@@ -134,6 +136,7 @@ struct NextUpView: View {
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .privacySensitive()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Trip Mode on, day \(day) of \(total), \(mode.title)")
     }

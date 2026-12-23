@@ -65,9 +65,10 @@ struct WidgetPublisher: View {
             trips: trips.trips, events: events.events, birthdays: family.birthdayEvents,
             destinationName: { trips.destination(for: $0)?.name ?? $0.destination?.nilIfBlank },
             showBirthdays: showBirthdays, showHolidays: showHolidays)
-        // Not gated on Trip Mode having loaded: a failed load is `unknown`, which publishes no
-        // Trip Mode field, and the countdowns still show.
-        let mode = WidgetSync.tripMode(from: tripMode.state(trips: trips, family: family).away, trips: trips.trips)
+        // Not gated on Trip Mode having loaded: a failed load is `unknown`, which carries the last
+        // published field forward (never blanks it, never reloads on its own); the countdowns still show.
+        let mode = WidgetSync.tripModeField(state: tripMode.state(trips: trips, family: family),
+                                            trips: trips.trips, previous: HorizonWidgetSnapshot.read()?.tripMode)
         return .items(WidgetSync.items(from: list), mode)
     }
 

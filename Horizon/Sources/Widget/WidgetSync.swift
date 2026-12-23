@@ -47,6 +47,17 @@ enum WidgetSync {
             link: DeepLinkRouter.link(forTrip: id)?.absoluteString)
     }
 
+    /// Unknown never removes a field already published (a failed load must not blank the widget);
+    /// home removes it; away replaces it.
+    static func tripModeField(state: TripModeState, trips: [Trip],
+                              previous: HorizonWidgetSnapshot.TripMode?) -> HorizonWidgetSnapshot.TripMode? {
+        switch state {
+        case .unknown:       return previous
+        case .home:          return nil
+        case .away(let a):   return tripMode(from: a, trips: trips)
+        }
+    }
+
     static func publish(items: [HorizonWidgetSnapshot.Item], tripMode: HorizonWidgetSnapshot.TripMode? = nil) {
         write(HorizonWidgetSnapshot(state: .ready, items: items, writtenAt: Date(), tripMode: tripMode))
     }

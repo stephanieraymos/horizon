@@ -1,4 +1,5 @@
 import SwiftUI
+import AppShellKit
 
 /// Trip Mode on a trip's detail (horizon#22): whether she is away on this trip today, and the
 /// manual early start / early end. Shown only for a trip (not a party), and only to someone Trip

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppShellKit
 
 /// The landing tab — a heartbeat across everything: the next trip and its
 /// countdown, upcoming reservations, this week's dates, and the nearest

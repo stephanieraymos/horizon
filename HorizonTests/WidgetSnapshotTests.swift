@@ -1,4 +1,5 @@
 import XCTest
+import AppShellKit
 @testable import Horizon
 
 /// horizon#3: what the Home Screen widget shows, from the snapshot the app writes.

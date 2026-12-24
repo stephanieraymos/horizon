@@ -11,7 +11,7 @@
 -- A child can undo/trim: fam_trip_setup_trim deletes through the PERMISSIVE "owner" ALL policy on
 -- tm_habit_completions (user_id = auth.uid()); there is no child DELETE restriction, and it already catches
 -- insufficient_privilege. Skipped rows award no points (tm_points_on_habit_completion), so nothing is claimed.
--- NOT applied to the family project; tested by supabase/tests/trip_setup_items_probe.sql (AC9).
+-- Applied to the family project 2026-12-24; tested by supabase/tests/trip_setup_items_probe.sql (AC9).
 
 create or replace function public.fam_trip_setup_skip_habits(
   p_trip_id uuid, p_items jsonb, p_from date, p_to date

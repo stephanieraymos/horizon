@@ -60,4 +60,50 @@ final class TripSetupSummaryTests: XCTestCase {
         XCTAssertEqual(TripSetupSummary.daysAfterReturn(1), "1 day is after your return.")
         XCTAssertEqual(TripSetupSummary.daysAfterReturn(3), "3 days are after your return.")
     }
+
+    // MARK: Effective end (finding 8: Trip Mode ended before it began)
+
+    private func candidate(_ start: String, _ end: String) -> TripModeCandidate {
+        TripModeCandidate(id: trip, startDay: start, endDay: end, isTrip: true, isArchived: false, isTraveller: true)
+    }
+
+    private func override(start: String? = nil, end: String?) -> TripModeOverrideDays {
+        TripModeOverrideDays(tripID: trip, startsOn: start, endsOn: end)
+    }
+
+    func testEffectiveEndIsTheWindowEndOrTheTripEnd() {
+        let c = candidate("2026-12-24", "2026-12-28")
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: nil), "2026-12-28")
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: override(end: "2026-12-26")), "2026-12-26")
+    }
+
+    func testEndedBeforeItBeganOffersTrimToThatEndNotTheTripEnd() {
+        let c = candidate("2026-12-24", "2026-12-28")
+        // The rule drops the window (ended the day before departure)...
+        let o = override(end: "2026-12-23")
+        XCTAssertNil(TripModeRule.window(for: c, override: o))
+        // ...but the trim offer still uses her end, so the created days are offered for removal.
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: o), "2026-12-23")
+        let rows = [row("spect_vacation", "2026-12-24"), row("spect_vacation", "2026-12-25")]
+        XCTAssertEqual(TripSetupSummary.trim(rows: rows, tripID: trip, departDay: "2026-12-24", effectiveEnd: "2026-12-23"),
+                       .init(days: 2, keepFrom: "2026-12-24", keepTo: "2026-12-23"))
+        // The old fallback to the trip's own end would have kept them.
+        XCTAssertNil(TripSetupSummary.trim(rows: rows, tripID: trip, departDay: "2026-12-24", effectiveEnd: "2026-12-28"))
+    }
+
+    func testEarlyStartMovesTheBeganBoundary() {
+        let c = candidate("2026-12-24", "2026-12-28")
+        // Started early on the 22nd and ended on the 21st: ended before it began.
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: override(start: "2026-12-22", end: "2026-12-21")), "2026-12-21")
+        // The 22nd ending is a one-day window, not "before it began".
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: override(start: "2026-12-22", end: "2026-12-22")), "2026-12-22")
+    }
+
+    func testStaleOrIrrelevantOverridesFallBackToTheTripEnd() {
+        let c = candidate("2026-12-24", "2026-12-28")
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: override(end: "2026-12-20")), "2026-12-28")  // stale
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: c, override: override(end: "2026-12-30")), "2026-12-28")  // not early
+        let notMe = TripModeCandidate(id: trip, startDay: "2026-12-24", endDay: "2026-12-28", isTrip: true, isArchived: false, isTraveller: false)
+        XCTAssertEqual(TripSetupSummary.effectiveEnd(candidate: notMe, override: override(end: "2026-12-23")), "2026-12-28")
+    }
 }

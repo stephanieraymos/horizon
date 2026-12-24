@@ -2,14 +2,15 @@
 -- Everything, the migration included, runs inside ONE transaction that ends in ROLLBACK, so nothing
 -- is created in the database. Needs a family project where reviewer@theglade.family exists, plus a user
 -- in another family and one child user (AC4/AC7 skip their step if none exist and say so).
---   psql:  the \ir line below pulls the migration in.
---   MCP execute_sql (no \ir): paste the migration text where the \ir line is, and replace the final
+--   psql:  the \ir lines below pull the migrations in.
+--   MCP execute_sql (no \ir): paste both migrations' text where the \ir lines are, and replace the final
 --   select with the `raise exception 'PROBE_RESULTS ...'` block, so the result survives the abort.
 -- Test data uses a TEST trip and far-future dates (2031) that hold no real rows.
 
 begin;
 
 \ir ../migrations/20261224100000_horizon_trip_setup_items.sql
+\ir ../migrations/20261224110000_horizon_trip_setup_traveller_rule.sql
 
 -- ---- harness (temp objects, gone with the rollback) -------------------------------------------
 create temp table ctx (k text primary key, v text);
@@ -269,6 +270,60 @@ begin
     and (t2 = '' or (r_other->>'refused' = 'true' and ins_other_blocked)),
     format('owner sees %s rows; second user sees=%s updated=%s deleted=%s add_vacation=%s insert into her trip blocked=%s; owner->other-family trip: %s insert blocked=%s',
            own_rows, seen, upd, del, r, ins_blocked, r_other, ins_other_blocked));
+end $$;
+
+-- ---- AC8: traveller rule (mirrors TripModeTraveller): attendee-only passes, declined refused, stranger refused
+select pg_temp.admin();
+do $$
+declare
+  u uuid := pg_temp.cx('u')::uuid; base date := pg_temp.cx('base')::date; fam uuid; mid uuid; nm text;
+  ta uuid; td uuid; ts uuid; tn uuid; tm uuid; ho uuid;
+  ra jsonb; rd jsonb; rs jsonb; rn jsonb; rm jsonb; rh jsonb; created_a int; created_d int; created_s int;
+begin
+  select id, family_id, name into mid, fam, nm from public.fam_family_members where user_id = u;
+  if mid is null then
+    perform pg_temp.rec('AC8', null, 'SKIPPED: no fam_family_members row for the test user');
+    return;
+  end if;
+  insert into public.tm_habits (user_id, name) values (u, 'TEST habit D') returning id into ho;
+  -- attendee-only traveller: travelers empty, a non-declined attendee row by member_id
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (fam, 'TEST trip p3 attendee', base + 7, base + 11, '{}', u) returning id into ta;
+  insert into public.fam_trip_attendees (trip_id, family_id, member_id, name, status) values (ta, fam, mid, nm, 'going');
+  -- declined attendee whose name is also in travelers
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (fam, 'TEST trip p3 declined', base + 7, base + 11, array[nm], u) returning id into td;
+  insert into public.fam_trip_attendees (trip_id, family_id, member_id, name, status) values (td, fam, mid, nm, 'declined');
+  -- stranger: not in travelers, no attendee row
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (fam, 'TEST trip p3 stranger', base + 7, base + 11, array['Somebody Else'], u) returning id into ts;
+  -- name-only attendee row (member_id null), padded and upper-cased: passes
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (fam, 'TEST trip p3 name-only', base + 7, base + 11, '{}', u) returning id into tn;
+  insert into public.fam_trip_attendees (trip_id, family_id, member_id, name, status) values (tn, fam, null, '  ' || upper(nm) || ' ', 'going');
+  -- name-only DECLINED row (member_id null) with her name in travelers: refused
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (fam, 'TEST trip p3 name-declined', base + 7, base + 11, array[nm], u) returning id into tm;
+  insert into public.fam_trip_attendees (trip_id, family_id, member_id, name, status) values (tm, fam, null, nm, 'declined');
+
+  perform pg_temp.become(u);
+  ra := public.fam_trip_setup_add_vacation(ta, array[base + 8], base, base + 11);
+  rd := public.fam_trip_setup_add_vacation(td, array[base + 8], base, base + 11);
+  rs := public.fam_trip_setup_add_vacation(ts, array[base + 8], base, base + 11);
+  rn := public.fam_trip_setup_add_vacation(tn, array[base + 9], base, base + 11);
+  rm := public.fam_trip_setup_add_vacation(tm, array[base + 8], base, base + 11);
+  rh := public.fam_trip_setup_skip_habits(td, jsonb_build_array(jsonb_build_object('habit_id', ho, 'day', base + 8)), base, base + 11);
+  created_a := (ra->>'created')::int; created_d := (rd->>'created')::int; created_s := (rs->>'created')::int;
+  perform pg_temp.rec('AC8',
+    created_a = 1 and coalesce(ra->>'refused', 'false') <> 'true'
+    and created_d = 0 and rd->>'refused' = 'true'
+    and created_s = 0 and rs->>'refused' = 'true'
+    and (rn->>'created')::int = 1
+    and rm->>'refused' = 'true' and rh->>'refused' = 'true'
+    and not exists (select 1 from public.fam_trip_setup_items i where i.trip_id in (td, ts, tm))
+    and not exists (select 1 from public.tm_habit_completions where habit_id = ho),
+    format('attendee-only=%s declined(name in travelers)=%s stranger=%s name-only padded=%s name-only declined=%s declined skip_habits=%s',
+           ra, rd, rs, rn, rm, rh));
 end $$;
 
 -- ---- result ------------------------------------------------------------------------------------

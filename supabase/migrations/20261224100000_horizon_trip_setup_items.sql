@@ -1,6 +1,7 @@
 -- Trip Mode (horizon#22), phase 3a: trip setup offers (vacation days in Spect, habit skips in Orbit).
--- NOT yet applied to the family project (ihvljgwfslxorxsorzpi); tested inside a rolled-back transaction
--- by supabase/tests/trip_setup_items_probe.sql.
+-- Applied to the family project (ihvljgwfslxorxsorzpi) by the orchestrator. Tested inside
+-- a rolled-back transaction by supabase/tests/trip_setup_items_probe.sql. The traveller rule is replaced by
+-- 20261224110000_horizon_trip_setup_traveller_rule.sql.
 -- One ledger row per thing the offer created (so it can be undone safely) plus one decision row per
 -- (user, trip, target) recording accepted / declined. No free-text column. RLS is own-row.
 -- The functions are SECURITY INVOKER on purpose: every write below goes through the caller's own RLS.

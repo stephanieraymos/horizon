@@ -13,6 +13,23 @@ enum TripSetupSummary {
         var isEmpty: Bool { vacation == 0 && habit == 0 }
     }
 
+    /// The last day she is away, for the trim offer: the window's end, or, when she ended Trip Mode
+    /// before it began (`TripModeRule.window` is nil then), that end day itself, so days created for the
+    /// trip are still offered for removal. Otherwise the trip's own end.
+    static func effectiveEnd(candidate: TripModeCandidate, override: TripModeOverrideDays?) -> String? {
+        if let window = TripModeRule.window(for: candidate, override: override) { return window.end }
+        guard candidate.isTrip, !candidate.isArchived, candidate.isTraveller,
+              let plannedStart = candidate.startDay, let s = TripModeDay.ordinal(plannedStart),
+              let raw = override?.endsOn, let o = TripModeDay.ordinal(raw) else { return candidate.endDay }
+        var plannedEnd = s
+        if let rawEnd = candidate.endDay, let e = TripModeDay.ordinal(rawEnd), s < e { plannedEnd = e }
+        var startOrd = s
+        if let rawStart = override?.startsOn, let so = TripModeDay.ordinal(rawStart),
+           so < s, s - so <= TripModeRule.maxEarlyStartDays { startOrd = so }
+        // The same "ended before it began" test the rule uses to drop the window.
+        return (o < plannedEnd && o == startOrd - 1) ? raw : candidate.endDay
+    }
+
     /// Created days that fall after the kept range, and the range to keep.
     struct Trim: Equatable {
         let days: Int
@@ -93,11 +110,19 @@ final class TripSetupStore {
     @ObservationIgnored private(set) var lastLoadFailure: Error?
     @ObservationIgnored private let flight = LoadFlight("load.tripsetup")
     @ObservationIgnored private lazy var client = TripSetupClient(client: supabase)
+    /// Trips on screen right now (canonical uppercase ids): the ledger is read for just these, so a
+    /// long history never crowds the read limit.
+    @ObservationIgnored private var watched: Set<String> = []
 
-    /// The section's one load: skipped once a load has succeeded for this account.
-    func loadIfNeeded() async {
-        guard !hasLoaded else { return }
+    /// A trip's section appeared or the app became active: watch the trip and read the ledger again.
+    /// Single-flight; a failed read keeps `hasLoaded` as it was (hidden, never "0").
+    func load(tripID: String) async {
+        watched.insert(tripID.uppercased())
         await load()
+    }
+
+    func stopWatching(tripID: String) {
+        watched.remove(tripID.uppercased())
     }
 
     func load(joining: Bool = true) async {
@@ -113,7 +138,15 @@ final class TripSetupStore {
         let epoch = LoadEpoch.current
         guard supabase.auth.currentUser?.id != nil else { return }
         do {
-            let fetched = try await client.ledger()
+            // A section may start watching while this read is out: read again until the set holds still.
+            var ids = watched
+            var fetched = try await client.ledger(tripIDs: ids.sorted())
+            var passes = 1
+            while ids != watched, passes < 3 {
+                ids = watched
+                fetched = try await client.ledger(tripIDs: ids.sorted())
+                passes += 1
+            }
             guard LoadFlight.isCurrent(epoch) else { return }
             rows = fetched
             lastLoadFailure = nil
@@ -126,6 +159,7 @@ final class TripSetupStore {
 
     func resetForAccountChange() {
         flight.cancel()
+        watched = []
         rows = []
         notices = [:]
         hasLoaded = false
@@ -209,6 +243,7 @@ struct TripSetupSection: View {
     @Environment(TripModeStore.self) private var tripMode
     @Environment(TripSetupStore.self) private var setup
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pending: Pending?
 
     private enum Pending: Identifiable {
@@ -238,15 +273,19 @@ struct TripSetupSection: View {
     private var trimOffer: TripSetupSummary.Trim? {
         guard let me = family.currentMember else { return nil }
         let candidate = tripMode.candidate(trip, me: me)
-        let window = TripModeRule.window(for: candidate, override: tripMode.override(for: trip.id)?.days)
-        return TripSetupSummary.trim(rows: setup.rows, tripID: tripKey, departDay: candidate.startDay,
-                                     effectiveEnd: window?.end ?? candidate.endDay)
+        let end = TripSetupSummary.effectiveEnd(candidate: candidate, override: tripMode.override(for: trip.id)?.days)
+        return TripSetupSummary.trim(rows: setup.rows, tripID: tripKey, departDay: candidate.startDay, effectiveEnd: end)
     }
 
     var body: some View {
         if isTraveller {
             content
-                .task(id: trip.id) { await setup.loadIfNeeded() }
+                // Every time it appears, and when the app comes back: the ledger changes in Spect and Orbit.
+                .task(id: trip.id) { await setup.load(tripID: tripKey) }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await setup.load(tripID: tripKey) } }
+                }
+                .onDisappear { setup.stopWatching(tripID: tripKey) }
         }
     }
 

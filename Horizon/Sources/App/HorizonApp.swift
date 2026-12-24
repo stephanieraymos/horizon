@@ -15,6 +15,7 @@ struct HorizonApp: App {
     @State private var travelerProfiles = TravelerProfilesStore()
     @State private var dashboard = DashboardStore()
     @State private var tripMode = TripModeStore()
+    @State private var tripSetup = TripSetupStore()
     @State private var deepLink: DeepLinkRouter
 
     init() {
@@ -61,6 +62,7 @@ struct HorizonApp: App {
                 .environment(travelerProfiles)
                 .environment(dashboard)
                 .environment(tripMode)
+                .environment(tripSetup)
                 .environment(deepLink)
         }
         #if targetEnvironment(macCatalyst)

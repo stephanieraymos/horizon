@@ -66,7 +66,7 @@ final class TripModeDemoTests: XCTestCase {
         let family = FamilyStore(), trips = TripsStore(), events = EventsStore(), mode = TripModeStore()
         XCTAssertEqual(mode.state(trips: trips, family: family), .unknown)
 
-        DemoMode.seed(family: family, trips: trips, events: events, tripMode: mode)
+        DemoMode.seed(family: family, trips: trips, events: events, tripMode: mode, tripSetup: TripSetupStore())
         let away = try XCTUnwrap(mode.state(trips: trips, family: family).away)
         let tahoe = try XCTUnwrap(trips.trips.first { $0.name == "Tahoe weekend" })
         XCTAssertEqual(away.tripID, tahoe.id.uuidString)

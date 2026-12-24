@@ -129,6 +129,7 @@ struct TripDetailView: View {
             if !passportWarnings.isEmpty { passportCallout }
             overview
             TripModeCard(trip: current)
+            TripSetupSection(trip: current)
             if includesMapAndPlaces { mapAndPlaces }
             TripWeatherSection(
                 trip: current,

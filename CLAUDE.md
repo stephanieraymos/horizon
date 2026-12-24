@@ -444,3 +444,11 @@ A `@ScaledMetric`-sized watermark/backdrop symbol placed as a ZStack sibling of 
 - **The widget carries the last `tripMode` when unknown** (`WidgetSync.tripModeField`): unknown never removes the field and never causes a reload; only `.home` clears it. The widget is not gated on Trip Mode having loaded.
 - **The widget is hidden in StandBy and on the Lock Screen by design** (`.disfavoredLocations`, `.privacySensitive()`): the trip name and "Day N" must not show on a locked device. Trip Mode appears in no notification, Spotlight item or intent.
 - Writes end in `.select("id")` and, except Back to trip dates (zero rows = already gone), a zero-row result is a refusal; every write is followed by `load(joining: false)`.
+
+## Trip setup offers (horizon#22 phase 3e)
+
+- **The ledger is `fam_trip_setup_items`, read once per account by `TripSetupStore`** (Views/Trips/TripSetupSection.swift, AppShellKit `TripSetupClient`). `TripSetupSection` appears under `TripModeCard` only for a traveller (same gate), loads on appear (`loadIfNeeded`, single-flight, `limit` + `order` in the client), and a failed load leaves `hasLoaded` false: the section hides, never shows "0". Reset in `RootView.resetForAccountChange`.
+- **Counts are rows with `outcome == "created"`** for the trip and target (a habit row is one habit on one day). Undo removes all of one app's created days (`fam_trip_setup_undo`); the answer is `{undone, changed, refused}` and the line says "Removed N. M you had changed were kept." `refused: true` is a normal 200 answer, so it is reported through `ActionErrors`, not treated as done. Every write is followed by `load(joining: false)`.
+- **"N days are after your return"** = created days after the effective end (`TripModeWindow.end`: the return day, or the day Trip Mode was ended early), then `fam_trip_setup_trim` for both apps keeping [earlier of first created day and depart, effective end]. Day keys and ordinals only (`TripSetupSummary`); never `Date >=`.
+- **Layout:** the "text · Undo" row is an `AnyLayout` that stacks at accessibility sizes (check `accessibility-extra-extra-extra-large`); no scaled decorative images. Strings never contain the trip name or destination.
+- **Demo:** `-HorizonDemo` seeds a fake ledger for "Tahoe weekend" (`TripSetupStore.seedForDemo`); undo is local there.

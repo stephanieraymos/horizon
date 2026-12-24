@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import AppShellKit
 
 /// Debug builds only: launch with `-HorizonDemo` to skip sign-in and fill the
 /// stores with sample data, so screens past the auth gate can be screenshotted
@@ -14,7 +15,8 @@ enum DemoMode {
     static var isActive: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonDemo") }
 
     @MainActor
-    static func seed(family: FamilyStore, trips: TripsStore, events: EventsStore, tripMode: TripModeStore) {
+    static func seed(family: FamilyStore, trips: TripsStore, events: EventsStore, tripMode: TripModeStore,
+                     tripSetup: TripSetupStore) {
         let familyID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
@@ -79,6 +81,17 @@ enum DemoMode {
         trips.hasLoaded = true
         family.markLoadedForDemo()
         tripMode.seedForDemo()
+        // A fake setup ledger for the Tahoe weekend (she is on it): 4 vacation days, 3 habits x 4 days.
+        if let tahoe = trips.trips.first(where: { $0.name == "Tahoe weekend" }) {
+            let todayKey = TripModeDay.key(for: today)
+            let days = (-1...2).compactMap { TripModeDay.adding($0, to: todayKey) }
+            var rows = days.map { TripSetupLedgerRow(tripID: tahoe.id.uuidString, target: "spect_vacation", outcome: "created", day: $0) }
+            for habit in 1...3 {
+                rows += days.map { TripSetupLedgerRow(tripID: tahoe.id.uuidString, target: "orbit_habit_skip", outcome: "created",
+                                                      day: $0, habitID: "demo-habit-\(habit)") }
+            }
+            tripSetup.seedForDemo(rows)
+        }
 
         events.replaceForDemo([
             FamilyEvent(id: UUID(), familyID: familyID, title: "Our anniversary",

@@ -47,6 +47,7 @@ struct RootView: View {
     @Environment(TravelerProfilesStore.self) private var travelerProfiles
     @Environment(DashboardStore.self) private var dashboard
     @Environment(TripModeStore.self) private var tripMode
+    @Environment(TripSetupStore.self) private var tripSetup
     @Environment(DeepLinkRouter.self) private var deepLink
     @Environment(\.scenePhase) private var scenePhase
 
@@ -98,7 +99,7 @@ struct RootView: View {
         .task(id: auth.userID) {
             #if DEBUG
             if DemoMode.isActive {
-                DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode)
+                DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode, tripSetup: tripSetup)
                 return
             }
             #endif
@@ -204,6 +205,7 @@ struct RootView: View {
         travelerProfiles.resetForAccountChange()
         dashboard.resetForAccountChange()
         tripMode.resetForAccountChange()   // overrides and attendee rows of the old account
+        tripSetup.resetForAccountChange()  // the old account's setup ledger
         continuity.resetForAccountChange() // open editor, queued sheets, pushes, the Notes draft
         ActionErrors.shared.clear()
         WidgetSync.clear()                 // the widget must not keep the old account's plans

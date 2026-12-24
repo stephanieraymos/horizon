@@ -7,7 +7,7 @@
 --   (trimmed, case-insensitive);
 --   any of mine declined = refused; else a non-declined row of mine, or my name in travelers = allowed.
 -- Only these two functions are replaced; SECURITY INVOKER, search_path, grants and behaviour are otherwise
--- unchanged. NOT applied to the family project; tested by supabase/tests/trip_setup_items_probe.sql.
+-- unchanged. Applied to the family project 2026-12-24; tested by supabase/tests/trip_setup_items_probe.sql.
 
 create or replace function public.fam_trip_setup_add_vacation(
   p_trip_id uuid, p_days date[], p_from date, p_to date

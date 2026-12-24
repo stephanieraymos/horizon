@@ -5,12 +5,15 @@
 --   psql:  the \ir lines below pull the migrations in.
 --   MCP execute_sql (no \ir): paste both migrations' text where the \ir lines are, and replace the final
 --   select with the `raise exception 'PROBE_RESULTS ...'` block, so the result survives the abort.
+-- AC9 (child, today only) also needs a child with a fam_family_members row; its trips sit around current_date
+-- because the child RLS window is CURRENT_DATE-7..+1 (all rolled back).
 -- Test data uses a TEST trip and far-future dates (2031) that hold no real rows.
 
 begin;
 
 \ir ../migrations/20261224100000_horizon_trip_setup_items.sql
 \ir ../migrations/20261224110000_horizon_trip_setup_traveller_rule.sql
+\ir ../migrations/20261224120000_horizon_trip_setup_child_today.sql
 
 -- ---- harness (temp objects, gone with the rollback) -------------------------------------------
 create temp table ctx (k text primary key, v text);
@@ -324,6 +327,69 @@ begin
     and not exists (select 1 from public.tm_habit_completions where habit_id = ho),
     format('attendee-only=%s declined(name in travelers)=%s stranger=%s name-only padded=%s name-only declined=%s declined skip_habits=%s',
            ra, rd, rs, rn, rm, rh));
+end $$;
+
+-- ---- AC9: child caller, today only (20261224120000) + adult multi-day unchanged ---------------------
+select pg_temp.admin();
+do $$
+declare
+  u uuid := pg_temp.cx('u')::uuid; uc text := pg_temp.cx('uc'); t uuid := pg_temp.cx('t')::uuid;
+  base date := pg_temp.cx('base')::date; ha uuid := pg_temp.cx('ha')::uuid;
+  today date := current_date; cfam uuid; cmid uuid; cnm text;
+  tc uuid; tfar uuid; tout uuid; hc1 uuid;
+  r_one jsonb; r_two jsonb; r_out jsonb; r_rls jsonb; r_undo jsonb; r_adult jsonb;
+  rows_one int; rows_two int; rows_rls int; rows_after_undo int; adult_rows int; err text := 'none';
+begin
+  if uc = '' then
+    perform pg_temp.rec('AC9', null, 'SKIPPED: no child user with a login exists to impersonate');
+    return;
+  end if;
+  select id, family_id, name into cmid, cfam, cnm from public.fam_family_members where user_id = uc::uuid;
+  if cmid is null then
+    perform pg_temp.rec('AC9', null, 'SKIPPED: the child has no fam_family_members row');
+    return;
+  end if;
+  insert into public.tm_habits (user_id, name) values (uc::uuid, 'TEST child habit') returning id into hc1;
+  -- trip covering today (depart today, return today+3), the child is a traveller
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (cfam, 'TEST trip p3 child', today, today + 3, array[cnm], uc::uuid) returning id into tc;
+  -- trip that starts far after today: today is outside [depart-7 .. return]
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (cfam, 'TEST trip p3 child far', today + 30, today + 33, array[cnm], uc::uuid) returning id into tfar;
+  -- trip whose window (depart-7) opens at today+13: a day of today+15 is in the trip but outside the child RLS window
+  insert into public.fam_trips (family_id, name, depart_date, return_date, travelers, created_by)
+    values (cfam, 'TEST trip p3 child rls', today + 20, today + 23, array[cnm], uc::uuid) returning id into tout;
+
+  perform pg_temp.become(uc::uuid);
+  begin
+    r_one := public.fam_trip_setup_skip_habits(tc, jsonb_build_array(
+      jsonb_build_object('habit_id', hc1, 'day', today), jsonb_build_object('habit_id', hc1, 'day', today)), today, today + 3);
+    r_two := public.fam_trip_setup_skip_habits(tc, jsonb_build_array(
+      jsonb_build_object('habit_id', hc1, 'day', today - 1), jsonb_build_object('habit_id', hc1, 'day', today)), today, today + 3);
+    r_out := public.fam_trip_setup_skip_habits(tfar, jsonb_build_array(jsonb_build_object('habit_id', hc1, 'day', today)), today + 30, today + 33);
+    r_rls := public.fam_trip_setup_skip_habits(tout, jsonb_build_array(jsonb_build_object('habit_id', hc1, 'day', today + 15)), today + 20, today + 23);
+  exception when others then err := sqlerrm;
+  end;
+  select count(*) into rows_one from public.tm_habit_completions where habit_id = hc1 and date = today and skipped and value = 0;
+  select count(*) into rows_two from public.tm_habit_completions where habit_id = hc1 and date = today - 1;
+  r_undo := public.fam_trip_setup_undo(tc, 'orbit_habit_skip');
+  select count(*) into rows_after_undo from public.tm_habit_completions where habit_id = hc1;
+  select count(*) into rows_rls from public.tm_habit_completions where habit_id = hc1 and date = today + 15;
+  perform pg_temp.become(u);
+  -- adult path: two distinct days still work
+  r_adult := public.fam_trip_setup_skip_habits(t, jsonb_build_array(
+    jsonb_build_object('habit_id', ha, 'day', base + 3), jsonb_build_object('habit_id', ha, 'day', base + 4)), base, base + 11);
+  select count(*) into adult_rows from public.tm_habit_completions where habit_id = ha and date in (base + 3, base + 4) and skipped;
+  perform pg_temp.rec('AC9',
+    err = 'none'
+    and r_one = '{"created":1,"existing":0}'::jsonb and rows_one = 1
+    and r_two->>'refused' = 'true' and rows_two = 0
+    and r_out->>'refused' = 'true'
+    and r_rls->>'refused' = 'true' and rows_rls = 0
+    and r_undo = '{"undone":1,"changed":0}'::jsonb and rows_after_undo = 0
+    and r_adult = '{"created":2,"existing":0}'::jsonb and adult_rows = 2,
+    format('child one day(today, duplicated item)=%s rows=%s; child 2 days=%s rows_yesterday=%s; child day outside trip=%s; child in-trip day outside RLS window=%s rows=%s; child undo=%s rows_left=%s; adult 2 days=%s rows=%s; error=%s',
+           r_one, rows_one, r_two, rows_two, r_out, r_rls, rows_rls, r_undo, rows_after_undo, r_adult, adult_rows, err));
 end $$;
 
 -- ---- result ------------------------------------------------------------------------------------

@@ -29,6 +29,11 @@ enum TripFormat {
         }
     }
 
+    /// With cents ("$52.40"): for a bank amount, where whole dollars would hide the match.
+    static func exactMoney(_ amount: Double) -> String {
+        amount.formatted(.currency(code: "USD"))
+    }
+
     static func money(_ amount: Double?) -> String? {
         guard let amount else { return nil }
         return amount.formatted(.currency(code: "USD").precision(.fractionLength(0)))

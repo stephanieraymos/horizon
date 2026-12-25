@@ -145,9 +145,35 @@ enum DemoMode {
                          storagePath: "demo/memory-\(i).jpg", contentType: "image/jpeg",
                          title: "Photo \(i)")
         }
+        // Money: one expense covered by a bank link ($50 typed, 5240 cents charged), one
+        // uncovered, one with an exclude link (typed amount stays), one bank-only charge, and
+        // a coffee the dedupe rule folds into its bank charge ("matched to bank").
+        let me = UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!
+        // Ids derived from the trip, so a reload keeps the same rows (and the same dismissals).
+        func stable(_ n: UInt8) -> UUID { var u = tripID.uuid; u.15 ^= n; return UUID(uuid: u) }
+        let covered = Expense(id: stable(1), tripID: tripID, category: "Food", description: "Dinner at the pier",
+                              amount: 50, spentOn: today)
+        let uncovered = Expense(id: stable(2), tripID: tripID, category: "Activities", description: "Gondola tickets",
+                                amount: 30, spentOn: today)
+        let excluded = Expense(id: stable(3), tripID: tripID, category: "Transport", description: "Parking",
+                               amount: 20, spentOn: today)
+        let coffee = Expense(id: stable(4), tripID: tripID, category: "Food", description: "Blue Bottle coffee",
+                             amount: 12, spentOn: today)
+        func txn(_ days: Int) -> String { dateOnlyString(from: cal.date(byAdding: .day, value: days, to: today)!) }
+        let bankLinks = [
+            TripTxnLink(id: stable(11), tripID: tripID, personID: me, bankTxnID: stable(31), mode: .include, expenseID: covered.id,
+                        cents: 5240, txnDate: txn(0), merchant: "Pier Grill", shared: true),
+            TripTxnLink(id: stable(12), tripID: tripID, personID: me, bankTxnID: stable(32), mode: .exclude, expenseID: excluded.id,
+                        cents: 2000, txnDate: txn(0), merchant: "City Parking"),
+            TripTxnLink(id: stable(13), tripID: tripID, personID: me, bankTxnID: stable(33), mode: .include, expenseID: nil,
+                        cents: 1500, txnDate: txn(0), merchant: "Shell Gas Station"),
+            TripTxnLink(id: stable(14), tripID: tripID, personID: me, bankTxnID: stable(34), mode: .include, expenseID: nil,
+                        cents: 1200, txnDate: txn(1), merchant: "BLUE BOTTLE COFFEE #12"),
+        ]
         return TripDetailStore.LoadSnapshot(
             reservations: reservations, itinerary: itinerary, packing: [], documents: photos,
-            todos: [], tripPlaces: [], links: [], expenses: ([], []))
+            todos: [], tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
+            bankMarks: bankLinks, pairDismissals: [])
     }
 }
 

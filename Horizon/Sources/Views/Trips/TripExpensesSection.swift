@@ -8,6 +8,7 @@ struct ExpenseSummaryView: View {
     let store: TripDetailStore
     let trip: Trip
     @Environment(FamilyStore.self) private var family
+    @State private var confirmingUndo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -17,9 +18,7 @@ struct ExpenseSummaryView: View {
     }
 
     private var categoryTotals: [(category: String, total: Double)] {
-        Dictionary(grouping: store.purchasedExpenses, by: \.category)
-            .map { (category: $0.key, total: $0.value.reduce(0) { $0 + $1.amount }) }
-            .sorted { $0.total > $1.total }
+        store.spend.categoryTotals
     }
 
     private var categoryChart: some View {
@@ -48,6 +47,30 @@ struct ExpenseSummaryView: View {
                 Text("Spent so far").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Text(TripFormat.money(store.tripTotal) ?? "$0").font(.headline)
+            }
+            let spend = store.spend
+            if let bank = spend.bankOnlyShown {
+                Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(spend.bankNotes, id: \.self) { note in
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if store.separatelyCountedCount > 0 {
+                // .borderless: inside a List row a plain Button makes the whole card tappable.
+                Button("Undo Count separately (\(store.separatelyCountedCount))") { confirmingUndo = true }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .confirmationDialog("Count these separately again?", isPresented: $confirmingUndo,
+                                        titleVisibility: .visible) {
+                        Button("Undo", role: .destructive) { store.restoreBankMatches() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Bank charges you chose to count separately will be matched to their items again.")
+                    }
             }
             if store.shoppingProjected > 0 {
                 HStack {

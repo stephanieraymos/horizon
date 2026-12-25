@@ -13,6 +13,13 @@ final class TripDetailStore {
     var itinerary: [ItineraryDay] = []
     var packing: [PackingItem] = []
     var expenses: [Expense] = []
+    /// Bread's bank links for this trip (the trip-link table, read-only here). nil = not
+    /// loaded or the fetch failed, which is NOT "no links": totals then use typed amounts.
+    var bankMarks: [TripTxnLink]?
+    /// Pairs she dismissed in Bread (read-only). nil = unknown: nothing is inferred from it.
+    var pairDismissals: [TripPairDismissal]?
+    /// Links she chose to "Count separately" on this device (never written to the DB).
+    private(set) var dismissedBankLinks: Set<UUID> = []
     var splits: [ExpenseSplit] = []
     var documents: [TripDocument] = []
     var todos: [TripTodo] = []
@@ -93,6 +100,10 @@ final class TripDetailStore {
         var links: [EventLink]?
         /// Expenses and their splits, together or not at all.
         var expenses: (items: [Expense], splits: [ExpenseSplit])?
+        /// Bank links; published only together with `expenses`, and nil keeps the last ones.
+        var bankMarks: [TripTxnLink]?
+        /// Bread's "not this pair" rows; same publish rule as `bankMarks`.
+        var pairDismissals: [TripPairDismissal]?
     }
 
     /// Tests only: replaces the live fetches, which need a signed-in client.
@@ -166,13 +177,18 @@ final class TripDetailStore {
         async let td = fetchTodos()
         async let tp = fetchTripPlaces()
         async let lk = fetchLinks()
+        async let bank = fetchBankMarks()
         var snapshot = LoadSnapshot(reservations: await res, itinerary: await days, packing: await pack,
                                     documents: await docs, todos: await td, tripPlaces: await tp,
                                     links: await lk)
-        if let loadedExpenses = await exp,
-           let loadedSplits = await fetchSplits(for: loadedExpenses.map(\.id)) {
-            snapshot.expenses = (loadedExpenses, loadedSplits)
+        if let loadedExpenses = await exp {
+            let ids = loadedExpenses.map(\.id)
+            async let sp = fetchSplits(for: ids)
+            async let dm = fetchPairDismissals(for: ids)
+            if let loadedSplits = await sp { snapshot.expenses = (loadedExpenses, loadedSplits) }
+            snapshot.pairDismissals = await dm
         }
+        snapshot.bankMarks = await bank
         return snapshot
     }
 
@@ -190,8 +206,75 @@ final class TripDetailStore {
         if let v = s.expenses {
             expenses = v.items
             splits = v.splits
+            // Links only alongside expenses (a link whose expense is not shown would
+            // read as bank-only and double count); a failed link fetch keeps the last.
+            if let marks = s.bankMarks {
+                bankMarks = marks
+                dismissedBankLinks = BankMatchDismissals.load(account: accountKey())
+            }
+            if let d = s.pairDismissals { pairDismissals = d }
         }
     }
+
+    /// Who is signed in, for the device-local "Count separately" store. Tests replace it.
+    @ObservationIgnored var accountKey: () -> String = { supabase.auth.currentUser?.id.uuidString ?? "signed-out" }
+
+    // MARK: Bank links (read-only)
+
+    /// The ONLY touch of that table in Horizon: a read. RLS returns her rows plus
+    /// shared ones, and a refusal is 200 with zero rows, so nothing is filtered by `shared` here.
+    private func fetchBankMarks() async -> [TripTxnLink]? {
+        do {
+            return try await supabase.from("fam_trip_txn_links")
+                .select(TripTxnLink.selectColumns)
+                .eq("trip_id", value: tripID)
+                .order("txn_date", ascending: false)
+                .order("id")
+                .limit(TripsStore.rowLimit)
+                .execute().value
+        } catch {
+            if !ActionErrors.isCancellation(error) { errorMessage = error.localizedDescription }
+            return nil
+        }
+    }
+
+    /// Read-only, like the links. Owner-only RLS; scoped to this trip by its loaded expense ids.
+    private func fetchPairDismissals(for expenseIDs: [UUID]) async -> [TripPairDismissal]? {
+        guard !expenseIDs.isEmpty else { return [] }
+        do {
+            return try await supabase.from("fam_trip_pair_dismissals")
+                .select("person_id, expense_id, bread_txn_id")
+                .in("expense_id", values: expenseIDs.map(\.uuidString))
+                .order("expense_id").order("bread_txn_id")
+                .limit(TripsStore.rowLimit)
+                .execute().value
+        } catch { return nil }
+    }
+
+    /// What this trip has spent, counting each purchase once (see `TripSpend`).
+    var spend: TripSpend.Summary {
+        // A full page of dismissals may be cut off: unknown, never "none".
+        let pairs = pairDismissals.flatMap { $0.count >= TripsStore.rowLimit ? nil
+            : Set($0.map { TripSpend.Pair(expense: $0.expenseID, txn: $0.txnID) }) }
+        return TripSpend.summarize(expenses: expenses, links: bankMarks, dismissed: dismissedBankLinks,
+                                   dismissedPairs: pairs, pageLimit: TripsStore.rowLimit)
+    }
+
+    /// "Count separately": stop merging this bank charge into its expense, on this device only.
+    func dismissBankMatch(linkID: UUID) {
+        BankMatchDismissals.add(linkID, account: accountKey())
+        dismissedBankLinks.insert(linkID)
+    }
+
+    /// Undo every "Count separately" on this device for this trip's charges.
+    func restoreBankMatches() {
+        let mine = Set((bankMarks ?? []).map(\.id)).intersection(dismissedBankLinks)
+        BankMatchDismissals.remove(mine, account: accountKey())
+        dismissedBankLinks.subtract(mine)
+    }
+
+    /// How many bank charges are counted separately by "Count separately" (for the Undo button).
+    var separatelyCountedCount: Int { Set((bankMarks ?? []).map(\.id)).intersection(dismissedBankLinks).count }
 
     // MARK: Links (attached to the event/trip)
 
@@ -885,11 +968,21 @@ final class TripDetailStore {
             noteWrite()
             expenses.removeAll { $0.id == expense.id }
             splits.removeAll { $0.expenseID == expense.id }
+            // The server nulls the link's expense_id (ON DELETE SET NULL): mirror it,
+            // so the charge counts as bank-only now instead of vanishing until a reload.
+            mirrorExpenseDeleted(expense.id)
             return true
         } catch {
             failed("delete the item", error)
             return false
         }
+    }
+
+    /// Internal so tests can check it without a server.
+    func mirrorExpenseDeleted(_ id: UUID) {
+        guard var marks = bankMarks else { return }
+        for i in marks.indices where marks[i].expenseID == id { marks[i].expenseID = nil }
+        bankMarks = marks
     }
 
     func splits(for expense: Expense) -> [ExpenseSplit] {
@@ -984,10 +1077,10 @@ final class TripDetailStore {
         } catch { failed("copy everything over", error) }
     }
 
-    /// Actual spend — purchased items only.
-    var tripTotal: Double { purchasedExpenses.reduce(0) { $0 + $1.amount } }
+    /// Actual spend — purchased items (bank amount where linked) plus bank-only charges.
+    var tripTotal: Double { spend.spent }
     /// Actual + not-yet-purchased (projected) spend.
-    var projectedTotal: Double { expenses.reduce(0) { $0 + $1.amount } }
+    var projectedTotal: Double { spend.projected }
 
     /// Splits belonging to purchased items (shopping items don't settle up).
     private var purchasedSplits: [ExpenseSplit] {

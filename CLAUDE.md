@@ -452,3 +452,38 @@ A `@ScaledMetric`-sized watermark/backdrop symbol placed as a ZStack sibling of 
 - **"N days are after your return"** = created days after the effective end (`TripModeWindow.end`: the return day, or the day Trip Mode was ended early), then `fam_trip_setup_trim` for both apps keeping [earlier of first created day and depart, effective end]. Day keys and ordinals only (`TripSetupSummary`); never `Date >=`.
 - **Layout:** the "text · Undo" row is an `AnyLayout` that stacks at accessibility sizes (check `accessibility-extra-extra-extra-large`); no scaled decorative images. Strings never contain the trip name or destination.
 - **Demo:** `-HorizonDemo` seeds a fake ledger for "Tahoe weekend" (`TripSetupStore.seedForDemo`); undo is local there.
+
+## Trip totals count each purchase once, using Bread's bank links (2026-12-25)
+
+`public.fam_trip_txn_links` (Bread's link between a bank charge and a trip) is **read-only for
+Horizon**: one `select` in `TripDetailStore.fetchBankMarks`, no insert/update/upsert/delete, no
+migration. The rule lives in ONE place, `Shared/TripSpend.swift` (pure, `TripSpendTests`):
+- **An expense is covered ONLY by `mode = 'include'` with its `expense_id`.** Count the BANK amount, once,
+  never both; several includes on one expense are summed; an include with nil `amount_cents` falls back to
+  the typed amount; an include whose `expense_id` is not in the loaded expenses is ignored (NOT bank-only);
+  an include on a not-purchased expense does not move it into Spent. `exclude` never adds spend, and an
+  exclude carrying `expense_id` leaves the typed expense counted.
+- **Cents vs dollars:** `amount_cents` is CENTS, `fam_trip_expenses.amount` is DOLLARS. They meet only in
+  `TripSpend.dollars(fromCents:)` / `cents(fromDollars:)`; sums are integer cents. `amountCents` appears
+  only in `TripTxnLink` and `TripSpend` (plus the legacy `TripPurchase`).
+- **Unknown is not zero:** `bankMarks == nil` (not loaded / failed) falls back to typed amounts; a full page
+  (`count == TripsStore.rowLimit`) makes bank-only spend unknown (nil, not added, dedupe off).
+- **Publish links only with expenses** (`apply`): a link whose expense is not on screen reads as bank-only
+  and double counts. A failed link fetch keeps the previous links. `deleteExpense` mirrors the server's
+  `ON DELETE SET NULL` (`mirrorExpenseDeleted`).
+- **No `shared` filtering in Horizon:** RLS returns her rows plus shared ones (a refusal is 200 + zero rows),
+  family members total whatever RLS gave them. Settle-up and per-member totals stay on typed amounts/splits.
+- **Dedupe mirrors Bread's `TripExpenseMatcher`:** a bank-only include covers a purchased, uncovered expense
+  ("matched to bank") when cents are equal, the bank day is -1...+4 from the expense day (`spentOn`, else the
+  `loggedAt` day), the merchant shares a word with description + `purchasedFrom` (letters/digits, 3+ chars, minus
+  Bread's `twinStopwords`, copied into `TripSpend.stopwords`), and the pairing is unique both ways. Uniqueness is
+  judged over ALL exact-cents + date-window pairs (word or not, dismissed pairs included). Dates are day numbers
+  from "yyyy-MM-dd" Strings, never `Date`.
+- **Two tables, both read-only:** the link table and Bread's pair-dismissal table (`pairDismissals`, one read in
+  the same fetch, published with expenses like the links). A dismissed (expense, bread_txn_id) pair is never
+  merged; unknown dismissals (failed read, never loaded, full page) infer NOTHING (unknown is not "none").
+- **A bank-only include with nil `amount_cents`** is skipped in the sum but flags the figure (`bankIncomplete`, caption "no amount
+  yet"); known charges always count. Unknown dismissals show "may include duplicates". The dismissal read is
+  scoped by the loaded expense ids. Undo (`restoreBankMatches`) sits behind a confirmationDialog and `.borderless`.
+- **"Count separately" is device-local** (`BankMatchDismissals`, UserDefaults keyed by account), never a DB
+  write; a dismissed link is never re-merged. Undo lives in the expense summary (`restoreBankMatches`). Demo mode seeds one of each case (`DemoMode.detailSnapshot`).

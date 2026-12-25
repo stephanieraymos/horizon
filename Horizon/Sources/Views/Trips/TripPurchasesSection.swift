@@ -19,6 +19,16 @@ struct TripMoneySection: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Spent so far").font(.caption).foregroundStyle(.secondary)
                             Text(TripFormat.money(store.tripTotal) ?? "$0").font(.title3.bold())
+                            let spend = store.spend
+                            if let bank = spend.bankOnlyShown {
+                                Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(spend.bankNotes, id: \.self) { note in
+                                Text(note).font(.caption2).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -70,7 +80,12 @@ struct PurchaseRow: View {
     /// Shopping mode strikes through purchased items (checked off the list); the
     /// expense ledger shows them as plain rows (everything there is purchased).
     var strikeWhenPurchased: Bool = true
+    /// The bank charge standing in for this expense, if any (TripSpend).
+    var bankMatch: TripSpend.Match? = nil
+    /// "Count separately" on an inferred match (device-local; the caller stores it).
+    var onCountSeparately: (() -> Void)? = nil
     @Environment(FamilyStore.self) private var family
+    @State private var confirmingSeparate = false
 
     var body: some View {
         // No Button wraps the row body — a full-row Button swallows the long-press
@@ -101,6 +116,7 @@ struct PurchaseRow: View {
                 } else if let from = item.purchasedFrom?.nilIfBlank {
                     Text(from).font(.caption2).foregroundStyle(.secondary)
                 }
+                if let match = bankMatch { bankNote(match) }
                 if let notes = item.notes?.nilIfBlank {
                     Text(notes).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
                 }
@@ -123,6 +139,33 @@ struct PurchaseRow: View {
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
+    }
+}
+
+extension PurchaseRow {
+    /// "matched to bank: $52.40". An inferred match is a button offering "Count separately".
+    /// Wraps instead of widening the card at accessibility sizes.
+    @ViewBuilder
+    fileprivate func bankNote(_ match: TripSpend.Match) -> some View {
+        let text = "matched to bank: \(TripFormat.exactMoney(TripSpend.dollars(fromCents: match.cents)))"
+        let note = Text(text).font(.caption2).foregroundStyle(Theme.Colors.brand)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        if match.inferred, let onCountSeparately {
+            Button { confirmingSeparate = true } label: { note }
+                .buttonStyle(.plain)
+                .accessibilityLabel(text)
+                .accessibilityHint("Offers to count this separately")
+                .confirmationDialog("Matched to a bank charge", isPresented: $confirmingSeparate,
+                                    titleVisibility: .visible) {
+                    Button("Count separately", action: onCountSeparately)
+                    Button("Keep matched", role: .cancel) {}
+                } message: {
+                    Text("Counting separately adds the bank charge and this item as two purchases. It only changes this device.")
+                }
+        } else {
+            note.accessibilityLabel(text)
+        }
     }
 }
 

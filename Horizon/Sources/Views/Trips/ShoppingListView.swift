@@ -188,7 +188,10 @@ struct TripMoneyView: View {
     }
 
     /// Sum of a group's item amounts — shown in headers in Expenses mode.
-    private func groupTotal(_ items: [Expense]) -> Double { items.reduce(0) { $0 + $1.amount } }
+    private func groupTotal(_ items: [Expense]) -> Double {
+        let spend = store.spend   // once: it is derived, not stored
+        return items.reduce(0) { $0 + spend.dollars(of: $1) }
+    }
 
     private static let headerPalette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .green, .teal, .brown]
     private func headerColor(_ title: String) -> Color {
@@ -206,7 +209,7 @@ struct TripMoneyView: View {
 
     var body: some View {
         List {
-            if mode == .expenses && !store.purchasedExpenses.isEmpty {
+            if mode == .expenses && (!store.purchasedExpenses.isEmpty || (store.spend.bankOnlyCents ?? 0) > 0) {
                 Section { ExpenseSummaryView(store: store, trip: trip) }
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
@@ -248,9 +251,12 @@ struct TripMoneyView: View {
                             if sub.title != nil { subHeader(sub, in: group, color: headerColor(group.title)) }
                             ForEach(sub.items) { item in
                                 let editable = canEdit(item)
+                                let bank = mode == .expenses ? store.spend.match(for: item.id) : nil
                                 PurchaseRow(item: item,
                                             onToggle: mode == .shopping && editable ? { checkOff(item) } : nil,
-                                            strikeWhenPurchased: mode == .shopping)
+                                            strikeWhenPurchased: mode == .shopping,
+                                            bankMatch: bank,
+                                            onCountSeparately: bank.map { m in { store.dismissBankMatch(linkID: m.linkID) } })
                                     .contentShape(Rectangle())
                                     // Someone else's item opens read-only (the editor checks).
                                     .onTapGesture { open(item) }
@@ -498,8 +504,11 @@ struct TripMoneyView: View {
                         boughtSubHeader(g.title)
                         ForEach(g.items) { item in
                             let editable = canEdit(item)
+                            let bank = store.spend.match(for: item.id)
                             PurchaseRow(item: item, onToggle: editable ? { moveToShopping(item) } : nil,
-                                        strikeWhenPurchased: true)
+                                        strikeWhenPurchased: true,
+                                        bankMatch: bank,
+                                        onCountSeparately: bank.map { m in { store.dismissBankMatch(linkID: m.linkID) } })
                                 .contentShape(Rectangle())
                                 .onTapGesture { sheet = .expense(item) }
                                 .swipeActions(edge: .leading) {

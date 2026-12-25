@@ -311,4 +311,79 @@ final class LoadReliabilityTests: XCTestCase {
         XCTAssertEqual(counter.value, 1, "a plain load joined the flight in progress")
         XCTAssertFalse(store.isLoading)
     }
+
+    // MARK: Bank links (fam_trip_txn_links)
+
+    private func expense(_ trip: UUID, amount: Double = 50) -> Expense {
+        Expense(tripID: trip, description: "Dinner", amount: amount)
+    }
+
+    func testBankMarksNotPublishedWhenExpensesDidNotLoad() async {
+        let trip = UUID()
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { "test" }
+        store.fetchSnapshot = { _ in
+            TripDetailStore.LoadSnapshot(expenses: nil, bankMarks: [TripTxnLink(tripID: trip, cents: 1500)])
+        }
+        await store.load()
+        XCTAssertNil(store.bankMarks, "a link without its expenses would read as bank-only")
+        XCTAssertEqual(store.tripTotal, 0)
+    }
+
+    func testPreviousBankMarksKeptWhenLinkFetchFails() async {
+        let trip = UUID()
+        let e = expense(trip)
+        let mark = TripTxnLink(tripID: trip, expenseID: e.id, cents: 5240)
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { "test" }
+        let calls = Counter()
+        store.fetchSnapshot = { _ in
+            calls.value += 1
+            return TripDetailStore.LoadSnapshot(expenses: ([e], []), bankMarks: calls.value == 1 ? [mark] : nil)
+        }
+        await store.load(joining: false)
+        XCTAssertEqual(store.bankMarks, [mark])
+        XCTAssertEqual(store.tripTotal, 52.40, accuracy: 0.0001)
+        await store.load(joining: false)
+        XCTAssertEqual(store.bankMarks, [mark], "a failed link fetch keeps the last links")
+        XCTAssertEqual(store.tripTotal, 52.40, accuracy: 0.0001)
+    }
+
+    func testNilBankMarksFallBackToTypedAmounts() async {
+        let trip = UUID()
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { "test" }
+        store.fetchSnapshot = { _ in TripDetailStore.LoadSnapshot(expenses: ([self.expense(trip)], []), bankMarks: nil) }
+        await store.load(joining: false)
+        XCTAssertNil(store.bankMarks)
+        XCTAssertEqual(store.tripTotal, 50)
+    }
+
+    func testDeleteMirrorsServerSetNullOnLinks() {
+        let trip = UUID()
+        let e = expense(trip)
+        let store = TripDetailStore(tripID: trip)
+        store.expenses = [e]
+        store.bankMarks = [TripTxnLink(tripID: trip, expenseID: e.id, cents: 5240)]
+        XCTAssertEqual(store.tripTotal, 52.40, accuracy: 0.0001)
+        store.expenses = []          // what deleteExpense does first
+        store.mirrorExpenseDeleted(e.id)
+        XCTAssertNil(store.bankMarks?.first?.expenseID)
+        XCTAssertEqual(store.tripTotal, 52.40, accuracy: 0.0001)
+    }
+
+    func testDismissBankMatchIsDeviceLocalAndRestoresSeparateCounting() {
+        let trip = UUID()
+        let e = Expense(tripID: trip, description: "Blue Bottle coffee", amount: 12,
+                        spentOn: dateOnly(from: "2026-12-10"))
+        let l = TripTxnLink(tripID: trip, cents: 1200, txnDate: "2026-12-10", merchant: "Blue Bottle")
+        let suite = "LoadReliabilityTests.\(UUID().uuidString)"
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { suite }
+        store.expenses = [e]; store.bankMarks = [l]
+        XCTAssertEqual(store.tripTotal, 12, accuracy: 0.0001)
+        store.dismissBankMatch(linkID: l.id)
+        XCTAssertEqual(store.tripTotal, 24, accuracy: 0.0001)
+        UserDefaults.standard.removeObject(forKey: BankMatchDismissals.key(account: suite))
+    }
 }

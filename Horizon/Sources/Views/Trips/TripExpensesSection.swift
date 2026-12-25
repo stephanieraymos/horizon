@@ -17,9 +17,7 @@ struct ExpenseSummaryView: View {
     }
 
     private var categoryTotals: [(category: String, total: Double)] {
-        Dictionary(grouping: store.purchasedExpenses, by: \.category)
-            .map { (category: $0.key, total: $0.value.reduce(0) { $0 + $1.amount }) }
-            .sorted { $0.total > $1.total }
+        store.spend.categoryTotals
     }
 
     private var categoryChart: some View {
@@ -48,6 +46,11 @@ struct ExpenseSummaryView: View {
                 Text("Spent so far").font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
                 Text(TripFormat.money(store.tripTotal) ?? "$0").font(.headline)
+            }
+            if let bank = store.spend.bankOnlyShown {
+                Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if store.shoppingProjected > 0 {
                 HStack {

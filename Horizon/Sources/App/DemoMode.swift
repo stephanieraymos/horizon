@@ -145,9 +145,33 @@ enum DemoMode {
                          storagePath: "demo/memory-\(i).jpg", contentType: "image/jpeg",
                          title: "Photo \(i)")
         }
+        // Money: one expense covered by a bank link ($50 typed, 5240 cents charged), one
+        // uncovered, one with an exclude link (typed amount stays), one bank-only charge, and
+        // a coffee the dedupe rule folds into its bank charge ("matched to bank").
+        let me = UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!
+        let covered = Expense(tripID: tripID, category: "Food", description: "Dinner at the pier",
+                              amount: 50, spentOn: today)
+        let uncovered = Expense(tripID: tripID, category: "Activities", description: "Gondola tickets",
+                                amount: 30, spentOn: today)
+        let excluded = Expense(tripID: tripID, category: "Transport", description: "Parking",
+                               amount: 20, spentOn: today)
+        let coffee = Expense(tripID: tripID, category: "Food", description: "Blue Bottle coffee",
+                             amount: 12, spentOn: today)
+        func txn(_ days: Int) -> String { dateOnlyString(from: cal.date(byAdding: .day, value: days, to: today)!) }
+        let bankLinks = [
+            TripTxnLink(tripID: tripID, personID: me, mode: .include, expenseID: covered.id,
+                        cents: 5240, txnDate: txn(0), merchant: "Pier Grill", shared: true),
+            TripTxnLink(tripID: tripID, personID: me, mode: .exclude, expenseID: excluded.id,
+                        cents: 2000, txnDate: txn(0), merchant: "City Parking"),
+            TripTxnLink(tripID: tripID, personID: me, mode: .include, expenseID: nil,
+                        cents: 1500, txnDate: txn(0), merchant: "Shell Gas Station"),
+            TripTxnLink(tripID: tripID, personID: me, mode: .include, expenseID: nil,
+                        cents: 1200, txnDate: txn(1), merchant: "BLUE BOTTLE COFFEE #12"),
+        ]
         return TripDetailStore.LoadSnapshot(
             reservations: reservations, itinerary: itinerary, packing: [], documents: photos,
-            todos: [], tripPlaces: [], links: [], expenses: ([], []))
+            todos: [], tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
+            bankMarks: bankLinks)
     }
 }
 

@@ -26,10 +26,15 @@ struct TripEditView: View {
     @State private var hasStartTime: Bool
     @State private var startTime: Date
     private let isNew: Bool
-    /// The travellers and kind when the editor opened: what her edit is measured against, so a
-    /// stale save keeps both her changes and anyone else's (horizon#36).
-    private let originalTravelers: [String]
-    private let originalKind: PlanKind
+    /// The baseline her edit is measured against, captured when the editor opened: her travellers,
+    /// the plan's kind, and whether the row was never saved (no `createdAt`, whatever its name).
+    /// `@State(initialValue:)`, NOT a plain `let`: TripDetailView re-inits this view with a fresh trip
+    /// whenever TripsStore publishes, and a `let` would move the baseline under her (a server-side add
+    /// would read as her removal; a retry after a failed sync would plan nothing). Never updated after
+    /// a `savedButSyncFailed` either, so Save can be retried against the same baseline (horizon#36).
+    @State private var originalTravelers: [String]
+    @State private var originalKind: PlanKind
+    @State private var neverSaved: Bool
 
     init(trip: Trip) {
         _draft = State(initialValue: trip)
@@ -46,8 +51,9 @@ struct TripEditView: View {
         _hasStartTime = State(initialValue: TimeOfDay.components(trip.startTime) != nil)
         _startTime = State(initialValue: TimeOfDay.pickerDate(trip.startTime))
         isNew = trip.createdAt == nil && trip.name.isEmpty
-        originalTravelers = trip.travelers ?? []
-        originalKind = trip.kind
+        _originalTravelers = State(initialValue: trip.travelers ?? [])
+        _originalKind = State(initialValue: trip.kind)
+        _neverSaved = State(initialValue: trip.createdAt == nil)
     }
 
     var body: some View {
@@ -218,7 +224,7 @@ struct TripEditView: View {
             .map { String(format: "%02d:%02d:00", $0.hour ?? 0, $0.minute ?? 0) }
         let outcome = await tripMode.saveWithTravellers(
             draft, originalTravellers: originalTravelers, originalKind: originalKind,
-            isNew: isNew, roster: family.members,
+            neverSaved: neverSaved, roster: family.members,
             saveTrip: { await trips.save($0) },
             afterSave: {
                 guard newStart != oldStart else { return true }

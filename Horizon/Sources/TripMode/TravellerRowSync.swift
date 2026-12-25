@@ -54,9 +54,13 @@ enum TravellerRowSync {
     /// What to write so the rows agree with the change from `original` to `new`. Only names she added or
     /// removed are touched, so an unchanged person's rows (a declined one included) are left alone.
     /// `resolve` maps a name to its roster member id, or nil when there is none or more than one.
+    /// `new` is HER list, so only her own additions and removals are planned; what someone else changed
+    /// on the server is never applied to rows as if she had.
     /// `partyToTrip`: the plan was not a trip and now is, so every non-declined row whose person is not
-    /// in `new` goes too (a guest list is not a traveller list).
+    /// in `keeping` (default `new`; the editor passes the merged list) goes too (a guest list is not a
+    /// traveller list).
     static func plan(original: [String], new: [String], rows: [TripAttendee], partyToTrip: Bool = false,
+                     keeping: [String]? = nil,
                      resolve: (String) -> UUID?) -> Plan {
         let originalKeys = Set(original.map(key)), newKeys = Set(new.map(key))
         var plan = Plan()
@@ -80,7 +84,7 @@ enum TravellerRowSync {
             }
         }
         if partyToTrip {
-            let names = unique(new).map { ($0, resolve($0)) }
+            let names = unique(keeping ?? new).map { ($0, resolve($0)) }
             for row in rows where row.status != .declined {
                 if names.contains(where: { matches(row, name: $0.0, memberID: $0.1) }) { continue }
                 if deleting.insert(row.id).inserted { plan.deletes.append(row.id) }

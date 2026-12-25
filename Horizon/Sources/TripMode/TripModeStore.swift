@@ -191,7 +191,7 @@ final class TripModeStore {
     @discardableResult
     func syncTravellers(tripID: UUID, familyID: UUID, original: [String], new: [String],
                         roster: [FamilyMember], partyToTrip: Bool = false,
-                        reportsFailures: Bool = true) async -> Bool {
+                        finalTravellers: [String]? = nil, reportsFailures: Bool = true) async -> Bool {
         #if DEBUG
         if DemoMode.isActive { return true }   // local state only: no session, no write
         #endif
@@ -204,7 +204,8 @@ final class TripModeStore {
                 return false
             }
             guard LoadFlight.isCurrent(epoch) else { return false }
-            let plan = TravellerRowSync.plan(original: original, new: new, rows: rows, partyToTrip: partyToTrip) {
+            let plan = TravellerRowSync.plan(original: original, new: new, rows: rows, partyToTrip: partyToTrip,
+                                                 keeping: finalTravellers) {
                 Self.uniqueMember(named: $0, in: roster)
             }
             if !plan.toGoing.isEmpty {
@@ -245,7 +246,7 @@ final class TripModeStore {
     /// `afterSave` (the start time), then sync the rows. `saveTrip` and `afterSave` report their own
     /// failures. Parties are saved as before.
     func saveWithTravellers(_ draft: Trip, originalTravellers: [String], originalKind: PlanKind,
-                            isNew: Bool, roster: [FamilyMember],
+                            neverSaved: Bool, roster: [FamilyMember],
                             saveTrip: (Trip) async -> Bool, afterSave: () async -> Bool) async -> TripSaveOutcome {
         var draft = draft
         let editorList = draft.travelers ?? []
@@ -259,7 +260,9 @@ final class TripModeStore {
         #else
         let demo = false
         #endif
-        if !isNew && !demo {
+        // A plan that was never saved has no server row to read (isNew is NOT the test: "Plan a trip here"
+        // opens a named, unsaved trip).
+        if !neverSaved && !demo {
             guard let server = await preflight(tripID: draft.id) else {
                 ActionErrors.shared.report("Couldn't check who's going. Nothing was saved.")
                 return .notSaved
@@ -270,8 +273,8 @@ final class TripModeStore {
         draft.travelers = merged.isEmpty ? nil : merged
         guard await saveTrip(draft), await afterSave() else { return .notSaved }
         let ok = await syncTravellers(tripID: draft.id, familyID: draft.familyID, original: originalTravellers,
-                                      new: merged, roster: roster, partyToTrip: originalKind != .trip,
-                                      reportsFailures: false)
+                                      new: editorList, roster: roster, partyToTrip: originalKind != .trip,
+                                      finalTravellers: merged, reportsFailures: false)
         if ok { return .saved }
         ActionErrors.shared.report("Saved the trip, but couldn't update who's going. Tap Save to try again.")
         return .savedButSyncFailed

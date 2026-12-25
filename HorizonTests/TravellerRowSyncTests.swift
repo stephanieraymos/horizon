@@ -163,7 +163,7 @@ final class TravellerSyncStoreTests: XCTestCase {
         let fake = Fake(); fake.readFails = true
         var saved = false
         let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Ann"])
-        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, isNew: false, roster: [],
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: false, roster: [],
                                                       saveTrip: { _ in saved = true; return true }, afterSave: { true })
         XCTAssertEqual(out, .notSaved); XCTAssertFalse(saved); XCTAssertFalse(fake.wrote)
         XCTAssertEqual(shown, ["Couldn't check who's going. Nothing was saved."])
@@ -181,7 +181,7 @@ final class TravellerSyncStoreTests: XCTestCase {
     func testTripSaveRefusedMeansNoAttendeeWrites() async {
         let ann = member("Ann"), fake = Fake()
         let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Ann"])
-        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, isNew: false, roster: [ann],
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: false, roster: [ann],
                                                       saveTrip: { _ in false }, afterSave: { true })
         XCTAssertEqual(out, .notSaved); XCTAssertFalse(fake.wrote)
     }
@@ -233,7 +233,7 @@ final class TravellerSyncStoreTests: XCTestCase {
         fake.travellers = []; fake.insertError = PostgrestError(code: "42501", message: "denied")
         let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Ann"])
         var savedTravellers: [String]?
-        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, isNew: false, roster: [ann],
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: false, roster: [ann],
                                                       saveTrip: { savedTravellers = $0.travelers; return true }, afterSave: { true })
         XCTAssertEqual(out, .savedButSyncFailed); XCTAssertEqual(savedTravellers, ["Ann"])
         XCTAssertEqual(shown, ["Saved the trip, but couldn't update who's going. Tap Save to try again."])
@@ -243,15 +243,49 @@ final class TravellerSyncStoreTests: XCTestCase {
         let fake = Fake(); fake.travellers = ["Ann", "Cy"]
         let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Ann", "Eve"])
         var saved: [String]?
-        let out = await store(fake).saveWithTravellers(trip, originalTravellers: ["Ann"], originalKind: .trip, isNew: false, roster: [],
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: ["Ann"], originalKind: .trip, neverSaved: false, roster: [],
                                                       saveTrip: { saved = $0.travelers; return true }, afterSave: { true })
         XCTAssertEqual(out, .saved); XCTAssertEqual(saved, ["Ann", "Cy", "Eve"])
+    }
+
+    func testServerAddedNameWithDeclinedRowStaysDeclinedOnAStaleSave() async {
+        let ann = member("Ann"), eve = member("Eve"), fake = Fake()
+        fake.travellers = ["Ann"]          // another device added Ann; her row there is declined
+        fake.rows = [attendee(ann, .declined)]
+        let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Eve"])
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: false, roster: [ann, eve],
+                                                      saveTrip: { _ in true }, afterSave: { true })
+        XCTAssertEqual(out, .saved)
+        XCTAssertFalse(fake.calls.contains("setGoing"), "Ann is not her change")
+        XCTAssertEqual(fake.calls.filter { $0 == "insert" }.count, 1)
+    }
+
+    func testNamedButNeverSavedTripIsNotRefusedAtPreflight() async {
+        let ann = member("Ann"), fake = Fake()
+        fake.travellers = nil   // no server row yet
+        let trip = Trip(id: tripID, familyID: fam, name: "Plan a trip here", kind: .trip, travelers: ["Ann"])
+        var saved = false
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: true, roster: [ann],
+                                                      saveTrip: { _ in saved = true; return true }, afterSave: { true })
+        XCTAssertEqual(out, .saved); XCTAssertTrue(saved); XCTAssertTrue(shown.isEmpty)
+        XCTAssertFalse(fake.calls.contains("readTravellers"))
+    }
+
+    func testCombinedCallOrderIsPreflightThenTripSaveThenSync() async {
+        let ann = member("Ann"), fake = Fake()
+        fake.travellers = []
+        let trip = Trip(id: tripID, familyID: fam, name: "T", kind: .trip, travelers: ["Ann"])
+        let out = await store(fake).saveWithTravellers(trip, originalTravellers: [], originalKind: .trip, neverSaved: false, roster: [ann],
+                                                      saveTrip: { _ in fake.calls.append("saveTrip"); return true },
+                                                      afterSave: { fake.calls.append("startTime"); return true })
+        XCTAssertEqual(out, .saved)
+        XCTAssertEqual(fake.calls, ["readTravellers", "readRows", "saveTrip", "startTime", "readRows", "insert"])
     }
 
     func testPartyIsSavedWithoutAnySync() async {
         let fake = Fake()
         let party = Trip(id: tripID, familyID: fam, name: "P", kind: .party, travelers: ["Ann"])
-        let out = await store(fake).saveWithTravellers(party, originalTravellers: [], originalKind: .party, isNew: false, roster: [],
+        let out = await store(fake).saveWithTravellers(party, originalTravellers: [], originalKind: .party, neverSaved: false, roster: [],
                                                       saveTrip: { _ in true }, afterSave: { true })
         XCTAssertEqual(out, .saved); XCTAssertTrue(fake.calls.isEmpty)
     }

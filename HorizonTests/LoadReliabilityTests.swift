@@ -380,10 +380,50 @@ final class LoadReliabilityTests: XCTestCase {
         let suite = "LoadReliabilityTests.\(UUID().uuidString)"
         let store = TripDetailStore(tripID: trip)
         store.accountKey = { suite }
-        store.expenses = [e]; store.bankMarks = [l]
+        store.expenses = [e]; store.bankMarks = [l]; store.pairDismissals = []
         XCTAssertEqual(store.tripTotal, 12, accuracy: 0.0001)
         store.dismissBankMatch(linkID: l.id)
         XCTAssertEqual(store.tripTotal, 24, accuracy: 0.0001)
+        UserDefaults.standard.removeObject(forKey: BankMatchDismissals.key(account: suite))
+    }
+
+    func testPairDismissalsPublishWithExpensesAndKeepLastOnFailure() async {
+        let trip = UUID()
+        let e = expense(trip)
+        let d = TripPairDismissal(expenseID: e.id, txnID: UUID())
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { "test" }
+        let calls = Counter()
+        store.fetchSnapshot = { _ in
+            calls.value += 1
+            switch calls.value {
+            case 1: return TripDetailStore.LoadSnapshot(expenses: nil, bankMarks: [], pairDismissals: [d])
+            case 2: return TripDetailStore.LoadSnapshot(expenses: ([e], []), bankMarks: [], pairDismissals: [d])
+            default: return TripDetailStore.LoadSnapshot(expenses: ([e], []), bankMarks: [], pairDismissals: nil)
+            }
+        }
+        await store.load(joining: false)
+        XCTAssertNil(store.pairDismissals, "not published without expenses")
+        await store.load(joining: false)
+        XCTAssertEqual(store.pairDismissals, [d])
+        await store.load(joining: false)
+        XCTAssertEqual(store.pairDismissals, [d], "a failed read keeps the last")
+    }
+
+    func testRestoreBankMatchesUndoesCountSeparately() {
+        let trip = UUID()
+        let e = Expense(tripID: trip, description: "Blue Bottle coffee", amount: 12,
+                        spentOn: dateOnly(from: "2026-12-10"))
+        let l = TripTxnLink(tripID: trip, cents: 1200, txnDate: "2026-12-10", merchant: "Blue Bottle")
+        let suite = "LoadReliabilityTests.\(UUID().uuidString)"
+        let store = TripDetailStore(tripID: trip)
+        store.accountKey = { suite }
+        store.expenses = [e]; store.bankMarks = [l]; store.pairDismissals = []
+        store.dismissBankMatch(linkID: l.id)
+        XCTAssertEqual(store.separatelyCountedCount, 1)
+        store.restoreBankMatches()
+        XCTAssertEqual(store.tripTotal, 12, accuracy: 0.0001)
+        XCTAssertEqual(store.separatelyCountedCount, 0)
         UserDefaults.standard.removeObject(forKey: BankMatchDismissals.key(account: suite))
     }
 }

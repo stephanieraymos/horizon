@@ -19,8 +19,13 @@ struct TripMoneySection: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Spent so far").font(.caption).foregroundStyle(.secondary)
                             Text(TripFormat.money(store.tripTotal) ?? "$0").font(.title3.bold())
-                            if let bank = store.spend.bankOnlyShown {
+                            let spend = store.spend
+                            if let bank = spend.bankOnlyShown {
                                 Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } else if spend.bankIncomplete {
+                                Text("Some bank charges are not counted yet")
                                     .font(.caption2).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }

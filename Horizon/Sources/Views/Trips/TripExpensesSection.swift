@@ -47,9 +47,19 @@ struct ExpenseSummaryView: View {
                 Spacer()
                 Text(TripFormat.money(store.tripTotal) ?? "$0").font(.headline)
             }
-            if let bank = store.spend.bankOnlyShown {
+            let spend = store.spend
+            if let bank = spend.bankOnlyShown {
                 Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if spend.bankIncomplete {
+                Text("Some bank charges are not counted yet")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if store.separatelyCountedCount > 0 {
+                Button("Undo Count separately (\(store.separatelyCountedCount))") { store.restoreBankMatches() }
+                    .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if store.shoppingProjected > 0 {

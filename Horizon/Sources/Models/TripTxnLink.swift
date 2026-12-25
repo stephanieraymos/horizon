@@ -66,3 +66,10 @@ struct TripTxnLink: Decodable, Identifiable, Hashable {
         shared = (try? c.decodeIfPresent(Bool.self, forKey: .shared)) ?? false
     }
 }
+
+/// Read-only: a pair she told Bread is NOT the same purchase (expense, bank charge). Owner-only in RLS.
+struct TripPairDismissal: Decodable, Hashable {
+    let expenseID: UUID
+    let txnID: UUID
+    enum CodingKeys: String, CodingKey { case expenseID = "expense_id", txnID = "bread_txn_id" }
+}

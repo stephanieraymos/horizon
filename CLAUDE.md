@@ -473,8 +473,16 @@ migration. The rule lives in ONE place, `Shared/TripSpend.swift` (pure, `TripSpe
   `ON DELETE SET NULL` (`mirrorExpenseDeleted`).
 - **No `shared` filtering in Horizon:** RLS returns her rows plus shared ones (a refusal is 200 + zero rows),
   family members total whatever RLS gave them. Settle-up and per-member totals stay on typed amounts/splits.
-- **Dedupe:** a bank-only include that matches a purchased, uncovered expense (same cents, `txn_date` -1...+4
-  days of `spentOn`, a shared 3+ letter word between merchant and description, unique pairing both ways)
-  covers it ("matched to bank"). Dates are compared as day numbers from "yyyy-MM-dd" Strings, never `Date`.
+- **Dedupe mirrors Bread's `TripExpenseMatcher`:** a bank-only include covers a purchased, uncovered expense
+  ("matched to bank") when cents are equal, the bank day is -1...+4 from the expense day (`spentOn`, else the
+  `loggedAt` day), the merchant shares a word with description + `purchasedFrom` (letters/digits, 3+ chars, minus
+  Bread's `twinStopwords`, copied into `TripSpend.stopwords`), and the pairing is unique both ways. Uniqueness is
+  judged over ALL exact-cents + date-window pairs (word or not, dismissed pairs included). Dates are day numbers
+  from "yyyy-MM-dd" Strings, never `Date`.
+- **Two tables, both read-only:** the link table and Bread's pair-dismissal table (`pairDismissals`, one read in
+  the same fetch, published with expenses like the links). A dismissed (expense, bread_txn_id) pair is never
+  merged; unknown dismissals (failed read, never loaded, full page) infer NOTHING (unknown is not "none").
+- **A bank-only include with nil `amount_cents`** makes the bank figure unknown (`bankIncomplete`, caption says
+  some charges are not counted), never a known total.
 - **"Count separately" is device-local** (`BankMatchDismissals`, UserDefaults keyed by account), never a DB
-  write; a dismissed link is never re-merged. Demo mode seeds one of each case (`DemoMode.detailSnapshot`).
+  write; a dismissed link is never re-merged. Undo lives in the expense summary (`restoreBankMatches`). Demo mode seeds one of each case (`DemoMode.detailSnapshot`).

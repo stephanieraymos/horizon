@@ -16,6 +16,8 @@ final class TripDetailStore {
     /// Bread's bank links for this trip (the trip-link table, read-only here). nil = not
     /// loaded or the fetch failed, which is NOT "no links": totals then use typed amounts.
     var bankMarks: [TripTxnLink]?
+    /// Pairs she dismissed in Bread (read-only). nil = unknown: nothing is inferred from it.
+    var pairDismissals: [TripPairDismissal]?
     /// Links she chose to "Count separately" on this device (never written to the DB).
     private(set) var dismissedBankLinks: Set<UUID> = []
     var splits: [ExpenseSplit] = []
@@ -100,6 +102,8 @@ final class TripDetailStore {
         var expenses: (items: [Expense], splits: [ExpenseSplit])?
         /// Bank links; published only together with `expenses`, and nil keeps the last ones.
         var bankMarks: [TripTxnLink]?
+        /// Bread's "not this pair" rows; same publish rule as `bankMarks`.
+        var pairDismissals: [TripPairDismissal]?
     }
 
     /// Tests only: replaces the live fetches, which need a signed-in client.
@@ -174,6 +178,7 @@ final class TripDetailStore {
         async let tp = fetchTripPlaces()
         async let lk = fetchLinks()
         async let bank = fetchBankMarks()
+        async let dismissals = fetchPairDismissals()
         var snapshot = LoadSnapshot(reservations: await res, itinerary: await days, packing: await pack,
                                     documents: await docs, todos: await td, tripPlaces: await tp,
                                     links: await lk)
@@ -182,6 +187,7 @@ final class TripDetailStore {
             snapshot.expenses = (loadedExpenses, loadedSplits)
         }
         snapshot.bankMarks = await bank
+        snapshot.pairDismissals = await dismissals
         return snapshot
     }
 
@@ -205,6 +211,7 @@ final class TripDetailStore {
                 bankMarks = marks
                 dismissedBankLinks = BankMatchDismissals.load(account: accountKey())
             }
+            if let d = s.pairDismissals { pairDismissals = d }
         }
     }
 
@@ -230,10 +237,24 @@ final class TripDetailStore {
         }
     }
 
+    /// Read-only, like the links. Owner-only RLS, so no filter beyond the sort and the cap.
+    private func fetchPairDismissals() async -> [TripPairDismissal]? {
+        do {
+            return try await supabase.from("fam_trip_pair_dismissals")
+                .select("person_id, expense_id, bread_txn_id")
+                .order("expense_id").order("bread_txn_id")
+                .limit(TripsStore.rowLimit)
+                .execute().value
+        } catch { return nil }
+    }
+
     /// What this trip has spent, counting each purchase once (see `TripSpend`).
     var spend: TripSpend.Summary {
-        TripSpend.summarize(expenses: expenses, links: bankMarks, dismissed: dismissedBankLinks,
-                            pageLimit: TripsStore.rowLimit)
+        // A full page of dismissals may be cut off: unknown, never "none".
+        let pairs = pairDismissals.flatMap { $0.count >= TripsStore.rowLimit ? nil
+            : Set($0.map { TripSpend.Pair(expense: $0.expenseID, txn: $0.txnID) }) }
+        return TripSpend.summarize(expenses: expenses, links: bankMarks, dismissed: dismissedBankLinks,
+                                   dismissedPairs: pairs, pageLimit: TripsStore.rowLimit)
     }
 
     /// "Count separately": stop merging this bank charge into its expense, on this device only.
@@ -241,6 +262,16 @@ final class TripDetailStore {
         BankMatchDismissals.add(linkID, account: accountKey())
         dismissedBankLinks.insert(linkID)
     }
+
+    /// Undo every "Count separately" on this device for this trip's charges.
+    func restoreBankMatches() {
+        let mine = Set((bankMarks ?? []).map(\.id)).intersection(dismissedBankLinks)
+        BankMatchDismissals.remove(mine, account: accountKey())
+        dismissedBankLinks.subtract(mine)
+    }
+
+    /// How many bank charges are counted separately by "Count separately" (for the Undo button).
+    var separatelyCountedCount: Int { Set((bankMarks ?? []).map(\.id)).intersection(dismissedBankLinks).count }
 
     // MARK: Links (attached to the event/trip)
 

@@ -12,8 +12,8 @@ final class TripSpendTests: XCTestCase {
     }
 
     private func link(_ cents: Int?, mode: TripTxnLink.Mode? = .include, expense: Expense? = nil,
-                      date: String? = "2026-12-10", merchant: String? = nil) -> TripTxnLink {
-        TripTxnLink(tripID: trip, mode: mode, expenseID: expense?.id, cents: cents,
+                      date: String? = "2026-12-10", merchant: String? = nil, txn: UUID = UUID()) -> TripTxnLink {
+        TripTxnLink(tripID: trip, bankTxnID: txn, mode: mode, expenseID: expense?.id, cents: cents,
                     txnDate: date, merchant: merchant)
     }
 
@@ -175,6 +175,76 @@ final class TripSpendTests: XCTestCase {
         let s = TripSpend.summarize(expenses: [e], links: [link(5240, expense: e), link(1500, merchant: "Shell")])
         XCTAssertEqual(s.categoryTotals.map(\.category), ["Food", TripSpend.Summary.bankCategory])
         XCTAssertEqual(s.categoryTotals[0].total, 52.40, accuracy: 0.0001)
+    }
+
+    func testStopwordsAndPurchasedFromInWordTest() {
+        let tip = expense(20, "Tip for the guide", on: "2026-12-10")
+        let parking = link(2000, date: "2026-12-11", merchant: "THE PARKING SPOT")
+        let s = TripSpend.summarize(expenses: [tip], links: [parking])
+        XCTAssertNil(s.match(for: tip.id), "'the' and 'for' are stopwords")
+        XCTAssertEqual(s.spent, 40, accuracy: 0.0001)
+        var shop = expense(12, "Groceries")
+        shop.purchasedFrom = "Safeway"
+        XCTAssertNotNil(TripSpend.summarize(expenses: [shop], links: [link(1200, merchant: "SAFEWAY #44")]).match(for: shop.id),
+                        "the store she logged counts as a word")
+    }
+
+    func testBreadDismissalIsNeverReMerged() {
+        let a = expense(12, "Blue Bottle coffee")
+        let l = link(1200, merchant: "Blue Bottle")
+        let pair = TripSpend.Pair(expense: a.id, txn: l.bankTxnID!)
+        let s = TripSpend.summarize(expenses: [a], links: [l], dismissedPairs: [pair])
+        XCTAssertNil(s.match(for: a.id))
+        XCTAssertEqual(s.spent, 24, accuracy: 0.0001)
+    }
+
+    func testDismissalCountsTowardAmbiguityAndWordlessRivalBlocksMerge() {
+        let a = expense(12, "Blue Bottle coffee")
+        let b = expense(12, "Snacks")
+        let l = link(1200, merchant: "Blue Bottle")
+        let pair = TripSpend.Pair(expense: a.id, txn: l.bankTxnID!)
+        let s = TripSpend.summarize(expenses: [a, b], links: [l], dismissedPairs: [pair])
+        XCTAssertNil(s.match(for: a.id)); XCTAssertNil(s.match(for: b.id))
+        XCTAssertEqual(s.spent, 36, accuracy: 0.0001)
+        // The dismissal is on the OTHER expense; the rival still makes the charge ambiguous.
+        let t = TripSpend.summarize(expenses: [a, b], links: [l],
+                                    dismissedPairs: [TripSpend.Pair(expense: b.id, txn: l.bankTxnID!)])
+        XCTAssertNil(t.match(for: a.id))
+    }
+
+    func testUnknownBreadDismissalsInferNothing() {
+        let a = expense(12, "Blue Bottle coffee")
+        let s = TripSpend.summarize(expenses: [a], links: [link(1200, merchant: "Blue Bottle")], dismissedPairs: nil)
+        XCTAssertNil(s.match(for: a.id))
+        XCTAssertEqual(s.spent, 24, accuracy: 0.0001)
+    }
+
+    func testBankOnlyWithoutAmountMakesBankFigureUnknown() {
+        let e = expense(30)
+        let s = TripSpend.summarize(expenses: [e], links: [link(1500, merchant: "Shell"), link(nil, merchant: "Mystery")])
+        XCTAssertNil(s.bankOnlyCents)
+        XCTAssertNil(s.bankOnlyShown, "never shown as a known total")
+        XCTAssertTrue(s.bankIncomplete)
+        XCTAssertEqual(s.spent, 30)
+        XCTAssertFalse(TripSpend.summarize(expenses: [e], links: nil).bankIncomplete, "not loaded is not 'incomplete'")
+        XCTAssertFalse(TripSpend.summarize(expenses: [e], links: []).bankIncomplete)
+    }
+
+    func testExpenseWithoutSpentOnUsesLoggedDay() {
+        var e = expense(12, "Blue Bottle coffee", on: nil)
+        e.loggedAt = dateOnly(from: "2026-12-10")
+        let l = link(1200, date: "2026-12-11", merchant: "Blue Bottle")
+        XCTAssertNotNil(TripSpend.summarize(expenses: [e], links: [l]).match(for: e.id))
+        let none = expense(12, "Blue Bottle coffee", on: nil)
+        XCTAssertNil(TripSpend.summarize(expenses: [none], links: [l]).match(for: none.id), "no day at all: no guess")
+    }
+
+    func testRemovingDismissals() {
+        let d = UserDefaults(suiteName: "TripSpendTests.\(UUID().uuidString)")!
+        let a = UUID(), b = UUID()
+        BankMatchDismissals.add(a, account: "x", defaults: d); BankMatchDismissals.add(b, account: "x", defaults: d)
+        BankMatchDismissals.remove([a], account: "x", defaults: d)
+        XCTAssertEqual(BankMatchDismissals.load(account: "x", defaults: d), [b])
     }
 
     func testDayNumber() {

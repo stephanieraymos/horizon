@@ -10,9 +10,11 @@ import Foundation
 ///   what counts, once. An `exclude` never adds spend and never covers anything.
 /// - An include whose `expense_id` is not among the loaded expenses is ignored.
 /// - A bank-only include (`expense_id` nil) is added to spend, unless it looks like a typed,
-///   purchased, uncovered expense (same cents, date -1...+4 days, a shared 3+ letter word, and a
-///   unique pairing both ways): then it covers that expense instead (`inferred`), unless the
-///   user dismissed that link on this device.
+///   purchased, uncovered expense (same cents, bank day -1...+4 from the expense day, a shared word,
+///   and a unique pairing both ways): then it covers that expense instead (`inferred`). Same rule as
+///   Bread's TripExpenseMatcher: uniqueness is judged over ALL exact-cents + date-window pairs (word
+///   or not, dismissed pairs included); a pair dismissed in Bread (`dismissedPairs`) or here
+///   ("Count separately", `dismissed` link ids) is never merged.
 /// - nil links (not loaded / failed) never mean zero: totals fall back to typed amounts. A full
 ///   page of links means the rest are unknown, so bank-only spend is unknown (nil), not partial.
 enum TripSpend {
@@ -31,6 +33,10 @@ enum TripSpend {
         fileprivate let matches: [UUID: Match]
         /// Cents of bank-only spend that counts; nil = unknown (links not loaded, or a full page).
         let bankOnlyCents: Int?
+        /// Links were read. With `bankOnlyCents == nil` that means "incomplete", not "never loaded".
+        let bankLoaded: Bool
+        /// Bank charges are only partly counted (a charge without an amount, or a full page).
+        var bankIncomplete: Bool { bankLoaded && bankOnlyCents == nil }
 
         func match(for expenseID: UUID) -> Match? { matches[expenseID] }
 
@@ -70,13 +76,18 @@ enum TripSpend {
 
     // MARK: Summary
 
+    /// A typed expense and a bank charge (its `bread_txn_id`): the unit of a dismissal.
+    struct Pair: Hashable { let expense: UUID; let txn: UUID }
+
     /// - Parameters:
     ///   - links: nil = never loaded or failed.
     ///   - dismissed: link ids she chose to "Count separately" on this device.
+    ///   - dismissedPairs: pairs dismissed in Bread; nil = unknown (failed or a full page), and an
+    ///     unknown dismissal is never "none": nothing is inferred then.
     ///   - pageLimit: a page this long may have been cut off.
     static func summarize(expenses: [Expense], links: [TripTxnLink]?, dismissed: Set<UUID> = [],
-                          pageLimit: Int = .max) -> Summary {
-        guard let links else { return Summary(expenses: expenses, matches: [:], bankOnlyCents: nil) }
+                          dismissedPairs: Set<Pair>? = [], pageLimit: Int = .max) -> Summary {
+        guard let links else { return Summary(expenses: expenses, matches: [:], bankOnlyCents: nil, bankLoaded: false) }
         let byID = Dictionary(expenses.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
         // 1. Linked in Bread: include + a loaded expense_id.
@@ -94,40 +105,67 @@ enum TripSpend {
         let bankOnly = links.filter { $0.mode == .include && $0.expenseID == nil }
         let isFull = links.count >= pageLimit
         var merged: Set<UUID> = []
-        if !isFull {
-            let open = expenses.filter { $0.isPurchased && matches[$0.id] == nil && $0.spentOn != nil }
-            var candidates: [(link: TripTxnLink, expense: Expense)] = []
-            for l in bankOnly where !dismissed.contains(l.id) {
-                for e in open where isCandidate(link: l, expense: e) { candidates.append((l, e)) }
+        if !isFull, let dismissedPairs {
+            let open = expenses.filter { $0.isPurchased && matches[$0.id] == nil && day(of: $0) != nil }
+            // Exact cents + date window, word or not: uniqueness is judged on these.
+            var exact: [(link: TripTxnLink, expense: Expense)] = []
+            for l in bankOnly where l.amountCents != nil {
+                for e in open where isExactPair(link: l, expense: e) { exact.append((l, e)) }
             }
             var perLink: [UUID: Int] = [:], perExpense: [UUID: Int] = [:]
-            for p in candidates { perLink[p.link.id, default: 0] += 1; perExpense[p.expense.id, default: 0] += 1 }
-            for p in candidates where perLink[p.link.id] == 1 && perExpense[p.expense.id] == 1 {
+            for p in exact { perLink[p.link.id, default: 0] += 1; perExpense[p.expense.id, default: 0] += 1 }
+            for p in exact where perLink[p.link.id] == 1 && perExpense[p.expense.id] == 1 {
+                let pairDismissed = dismissed.contains(p.link.id)
+                    || p.link.bankTxnID.map { dismissedPairs.contains(Pair(expense: p.expense.id, txn: $0)) } == true
+                guard !pairDismissed, sharesWord(link: p.link, expense: p.expense) else { continue }
                 matches[p.expense.id] = Match(linkID: p.link.id, cents: p.link.amountCents ?? 0, inferred: true)
                 merged.insert(p.link.id)
             }
         }
-        let bankOnlyCents: Int? = isFull ? nil
-            : bankOnly.filter { !merged.contains($0.id) }.reduce(0) { $0 + ($1.amountCents ?? 0) }
-        return Summary(expenses: expenses, matches: matches, bankOnlyCents: bankOnlyCents)
+        // A charge with no amount cannot be totalled: the bank figure is incomplete, never a known total.
+        let unmerged = bankOnly.filter { !merged.contains($0.id) }
+        let bankOnlyCents: Int? = (isFull || unmerged.contains { $0.amountCents == nil }) ? nil
+            : unmerged.reduce(0) { $0 + ($1.amountCents ?? 0) }
+        return Summary(expenses: expenses, matches: matches, bankOnlyCents: bankOnlyCents, bankLoaded: true)
     }
 
     // MARK: Dedupe
 
-    static func isCandidate(link: TripTxnLink, expense: Expense) -> Bool {
-        guard let c = link.amountCents, c == cents(fromDollars: expense.amount),
-              let spent = expense.spentOn, let spentDay = dayNumber(dateOnlyString(from: spent)),
-              let txnDay = link.txnDate.flatMap(dayNumber) else { return false }
-        let delta = txnDay - spentDay
-        guard delta >= -1, delta <= 4 else { return false }
-        return !words(link.merchant).isDisjoint(with: words(expense.description))
+    /// The day an expense happened: `spentOn`, else the day it was logged (as Bread's matcher does).
+    static func day(of e: Expense) -> Int? {
+        (e.spentOn ?? e.loggedAt).flatMap { dayNumber(dateOnlyString(from: $0)) }
     }
 
-    /// Lowercased runs of 3+ letters.
-    static func words(_ text: String?) -> Set<String> {
-        guard let text else { return [] }
-        let parts = text.lowercased().components(separatedBy: CharacterSet.letters.inverted)
-        return Set(parts.filter { $0.count >= 3 })
+    /// Same cents, and the bank day is -1...+4 from the expense day. No word test.
+    static func isExactPair(link: TripTxnLink, expense: Expense) -> Bool {
+        guard let c = link.amountCents, c == cents(fromDollars: expense.amount),
+              let spentDay = day(of: expense), let txnDay = link.txnDate.flatMap(dayNumber) else { return false }
+        let delta = txnDay - spentDay
+        return delta >= -1 && delta <= 4
+    }
+
+    /// Expense title/description + where it was bought, against the bank merchant.
+    static func sharesWord(link: TripTxnLink, expense: Expense) -> Bool {
+        !words([expense.description, expense.purchasedFrom]).isDisjoint(with: words([link.merchant]))
+    }
+
+    /// Copied from Bread's `ReviewQueueView.twinStopwords` (Bread/Features/Review/ReviewQueueView.swift);
+    /// not imported. Keep in step with it.
+    static let stopwords: Set<String> = [
+        "the", "and", "llc", "inc", "payment", "online", "transfer", "card", "for", "from",
+        "with", "ltd", "corp", "com", "www", "pos", "debit", "purchase", "renewal", "pymt",
+    ]
+
+    /// Lowercased letter/digit runs of 3+ characters, minus stopwords (Bread's `twinTokens`).
+    static func words(_ texts: [String?]) -> Set<String> {
+        var out: Set<String> = []
+        for t in texts.compactMap({ $0 }) {
+            for part in t.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }) {
+                let w = String(part)
+                if w.count >= 3, !stopwords.contains(w) { out.insert(w) }
+            }
+        }
+        return out
     }
 
     /// Days since 1970-01-01 of a "yyyy-MM-dd" string (proleptic Gregorian); nil if malformed.
@@ -152,6 +190,11 @@ enum BankMatchDismissals {
 
     static func load(account: String, defaults: UserDefaults = .standard) -> Set<UUID> {
         Set((defaults.stringArray(forKey: key(account: account)) ?? []).compactMap(UUID.init(uuidString:)))
+    }
+
+    static func remove(_ linkIDs: Set<UUID>, account: String, defaults: UserDefaults = .standard) {
+        let left = load(account: account, defaults: defaults).subtracting(linkIDs)
+        defaults.set(left.map(\.uuidString).sorted(), forKey: key(account: account))
     }
 
     static func add(_ linkID: UUID, account: String, defaults: UserDefaults = .standard) {

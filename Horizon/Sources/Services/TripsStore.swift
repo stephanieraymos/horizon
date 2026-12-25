@@ -396,7 +396,9 @@ final class TripsStore {
     @discardableResult
     func save(_ trip: Trip) async -> Bool {
         do {
-            try await supabase.from("fam_trips").upsert(trip).execute()
+            // Refused by RLS = 2xx with no rows, which must not look saved (horizon#36).
+            let rows = try await tripWriteIO(trip)
+            guard !rows.isEmpty else { refused("Only a family admin can change this plan."); return false }
             flight.noteWrite()
             await load(joining: false)
             return true
@@ -404,6 +406,11 @@ final class TripsStore {
             failed("save the plan", error)
             return false
         }
+    }
+
+    /// The trip upsert, asking for the row back; swapped for a fake in tests.
+    @ObservationIgnored var tripWriteIO: @MainActor @Sendable (Trip) async throws -> [WrittenRow] = { trip in
+        try await supabase.from("fam_trips").upsert(trip).select("id").execute().value
     }
 
     /// Server access for the guarded notes save; swapped for a fake in tests.

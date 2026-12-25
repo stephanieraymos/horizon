@@ -287,7 +287,8 @@ struct Trip: Codable, Identifiable, Hashable {
         else { try c.encodeNil(forKey: .departDate) }
         if let returnDate { try encodeDateOnly(&c, returnDate, forKey: .returnDate) }
         else { try c.encodeNil(forKey: .returnDate) }
-        try c.encodeIfPresent(travelers, forKey: .travelers)
+        // Always written (null = nobody), so clearing every traveller saves (horizon#36).
+        if let travelers { try c.encode(travelers, forKey: .travelers) } else { try c.encodeNil(forKey: .travelers) }
         try c.encodeIfPresent(coverPhotoURL, forKey: .coverPhotoURL)
         try c.encodeIfPresent(transportation, forKey: .transportation)
         try c.encode(status, forKey: .status)

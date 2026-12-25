@@ -482,7 +482,8 @@ migration. The rule lives in ONE place, `Shared/TripSpend.swift` (pure, `TripSpe
 - **Two tables, both read-only:** the link table and Bread's pair-dismissal table (`pairDismissals`, one read in
   the same fetch, published with expenses like the links). A dismissed (expense, bread_txn_id) pair is never
   merged; unknown dismissals (failed read, never loaded, full page) infer NOTHING (unknown is not "none").
-- **A bank-only include with nil `amount_cents`** makes the bank figure unknown (`bankIncomplete`, caption says
-  some charges are not counted), never a known total.
+- **A bank-only include with nil `amount_cents`** is skipped in the sum but flags the figure (`bankIncomplete`, caption "no amount
+  yet"); known charges always count. Unknown dismissals show "may include duplicates". The dismissal read is
+  scoped by the loaded expense ids. Undo (`restoreBankMatches`) sits behind a confirmationDialog and `.borderless`.
 - **"Count separately" is device-local** (`BankMatchDismissals`, UserDefaults keyed by account), never a DB
   write; a dismissed link is never re-merged. Undo lives in the expense summary (`restoreBankMatches`). Demo mode seeds one of each case (`DemoMode.detailSnapshot`).

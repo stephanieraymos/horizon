@@ -24,9 +24,9 @@ struct TripMoneySection: View {
                                 Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
                                     .font(.caption2).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
-                            } else if spend.bankIncomplete {
-                                Text("Some bank charges are not counted yet")
-                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            ForEach(spend.bankNotes, id: \.self) { note in
+                                Text(note).font(.caption2).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }

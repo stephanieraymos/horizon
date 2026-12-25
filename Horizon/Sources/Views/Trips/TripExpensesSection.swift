@@ -8,6 +8,7 @@ struct ExpenseSummaryView: View {
     let store: TripDetailStore
     let trip: Trip
     @Environment(FamilyStore.self) private var family
+    @State private var confirmingUndo = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -52,15 +53,24 @@ struct ExpenseSummaryView: View {
                 Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if spend.bankIncomplete {
-                Text("Some bank charges are not counted yet")
-                    .font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(spend.bankNotes, id: \.self) { note in
+                Text(note).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if store.separatelyCountedCount > 0 {
-                Button("Undo Count separately (\(store.separatelyCountedCount))") { store.restoreBankMatches() }
+                // .borderless: inside a List row a plain Button makes the whole card tappable.
+                Button("Undo Count separately (\(store.separatelyCountedCount))") { confirmingUndo = true }
+                    .buttonStyle(.borderless)
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
+                    .confirmationDialog("Count these separately again?", isPresented: $confirmingUndo,
+                                        titleVisibility: .visible) {
+                        Button("Undo", role: .destructive) { store.restoreBankMatches() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Bank charges you chose to count separately will be matched to their items again.")
+                    }
             }
             if store.shoppingProjected > 0 {
                 HStack {

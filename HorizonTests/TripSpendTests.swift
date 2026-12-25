@@ -219,15 +219,25 @@ final class TripSpendTests: XCTestCase {
         XCTAssertEqual(s.spent, 24, accuracy: 0.0001)
     }
 
-    func testBankOnlyWithoutAmountMakesBankFigureUnknown() {
+    func testBankOnlyWithoutAmountCountsKnownAndFlagsIncomplete() {
         let e = expense(30)
         let s = TripSpend.summarize(expenses: [e], links: [link(1500, merchant: "Shell"), link(nil, merchant: "Mystery")])
-        XCTAssertNil(s.bankOnlyCents)
-        XCTAssertNil(s.bankOnlyShown, "never shown as a known total")
+        XCTAssertEqual(s.bankOnlyCents, 1500, "known money is never dropped")
+        XCTAssertEqual(s.spent, 45, accuracy: 0.0001)
         XCTAssertTrue(s.bankIncomplete)
-        XCTAssertEqual(s.spent, 30)
+        XCTAssertEqual(s.bankNotes, ["Some bank charges have no amount yet"])
         XCTAssertFalse(TripSpend.summarize(expenses: [e], links: nil).bankIncomplete, "not loaded is not 'incomplete'")
         XCTAssertFalse(TripSpend.summarize(expenses: [e], links: []).bankIncomplete)
+        XCTAssertTrue(TripSpend.summarize(expenses: [e], links: []).bankNotes.isEmpty)
+    }
+
+    func testUnknownDismissalsFlagPossibleDuplicates() {
+        let e = expense(30)
+        let s = TripSpend.summarize(expenses: [e], links: [link(1500, merchant: "Shell")], dismissedPairs: nil)
+        XCTAssertEqual(s.bankNotes, ["Bank charges may include duplicates"])
+        XCTAssertTrue(TripSpend.summarize(expenses: [e], links: [], dismissedPairs: nil).bankNotes.isEmpty,
+                      "nothing to duplicate")
+        XCTAssertTrue(TripSpend.summarize(expenses: [e], links: [link(1500)], dismissedPairs: []).bankNotes.isEmpty)
     }
 
     func testExpenseWithoutSpentOnUsesLoggedDay() {

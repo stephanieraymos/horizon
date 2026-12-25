@@ -178,16 +178,17 @@ final class TripDetailStore {
         async let tp = fetchTripPlaces()
         async let lk = fetchLinks()
         async let bank = fetchBankMarks()
-        async let dismissals = fetchPairDismissals()
         var snapshot = LoadSnapshot(reservations: await res, itinerary: await days, packing: await pack,
                                     documents: await docs, todos: await td, tripPlaces: await tp,
                                     links: await lk)
-        if let loadedExpenses = await exp,
-           let loadedSplits = await fetchSplits(for: loadedExpenses.map(\.id)) {
-            snapshot.expenses = (loadedExpenses, loadedSplits)
+        if let loadedExpenses = await exp {
+            let ids = loadedExpenses.map(\.id)
+            async let sp = fetchSplits(for: ids)
+            async let dm = fetchPairDismissals(for: ids)
+            if let loadedSplits = await sp { snapshot.expenses = (loadedExpenses, loadedSplits) }
+            snapshot.pairDismissals = await dm
         }
         snapshot.bankMarks = await bank
-        snapshot.pairDismissals = await dismissals
         return snapshot
     }
 
@@ -237,11 +238,13 @@ final class TripDetailStore {
         }
     }
 
-    /// Read-only, like the links. Owner-only RLS, so no filter beyond the sort and the cap.
-    private func fetchPairDismissals() async -> [TripPairDismissal]? {
+    /// Read-only, like the links. Owner-only RLS; scoped to this trip by its loaded expense ids.
+    private func fetchPairDismissals(for expenseIDs: [UUID]) async -> [TripPairDismissal]? {
+        guard !expenseIDs.isEmpty else { return [] }
         do {
             return try await supabase.from("fam_trip_pair_dismissals")
                 .select("person_id, expense_id, bread_txn_id")
+                .in("expense_id", values: expenseIDs.map(\.uuidString))
                 .order("expense_id").order("bread_txn_id")
                 .limit(TripsStore.rowLimit)
                 .execute().value

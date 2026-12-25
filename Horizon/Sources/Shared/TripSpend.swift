@@ -35,8 +35,21 @@ enum TripSpend {
         let bankOnlyCents: Int?
         /// Links were read. With `bankOnlyCents == nil` that means "incomplete", not "never loaded".
         let bankLoaded: Bool
+        /// A bank-only charge has no amount: the known ones are counted, the figure is incomplete.
+        var bankMissingAmount = false
+        /// Dedupe could not run (dismissals unknown) while bank-only charges are counted: Spent may
+        /// include a charge twice.
+        var dedupeOff = false
         /// Bank charges are only partly counted (a charge without an amount, or a full page).
-        var bankIncomplete: Bool { bankLoaded && bankOnlyCents == nil }
+        var bankIncomplete: Bool { bankLoaded && (bankOnlyCents == nil || bankMissingAmount) }
+        /// Captions that qualify the bank figure; empty when it is complete.
+        var bankNotes: [String] {
+            var n: [String] = []
+            if bankMissingAmount { n.append("Some bank charges have no amount yet") }
+            if bankLoaded && bankOnlyCents == nil { n.append("Some bank charges are not counted yet") }
+            if dedupeOff { n.append("Bank charges may include duplicates") }
+            return n
+        }
 
         func match(for expenseID: UUID) -> Match? { matches[expenseID] }
 
@@ -122,11 +135,14 @@ enum TripSpend {
                 merged.insert(p.link.id)
             }
         }
-        // A charge with no amount cannot be totalled: the bank figure is incomplete, never a known total.
+        // Known charges always count (never undercount known money); a charge with no amount only
+        // flags the figure as incomplete.
         let unmerged = bankOnly.filter { !merged.contains($0.id) }
-        let bankOnlyCents: Int? = (isFull || unmerged.contains { $0.amountCents == nil }) ? nil
-            : unmerged.reduce(0) { $0 + ($1.amountCents ?? 0) }
-        return Summary(expenses: expenses, matches: matches, bankOnlyCents: bankOnlyCents, bankLoaded: true)
+        let bankOnlyCents: Int? = isFull ? nil : unmerged.reduce(0) { $0 + ($1.amountCents ?? 0) }
+        var out = Summary(expenses: expenses, matches: matches, bankOnlyCents: bankOnlyCents, bankLoaded: true)
+        out.bankMissingAmount = !isFull && unmerged.contains { $0.amountCents == nil }
+        out.dedupeOff = !isFull && dismissedPairs == nil && bankOnly.contains { $0.amountCents != nil }
+        return out
     }
 
     // MARK: Dedupe

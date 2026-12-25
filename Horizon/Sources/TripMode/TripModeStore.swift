@@ -24,6 +24,8 @@ final class TripModeStore {
     @ObservationIgnored private(set) var lastLoadFailure: Error?
     @ObservationIgnored private let flight = LoadFlight("load.tripmode")
     @ObservationIgnored private var freshness = LoadFreshness()
+    /// Server access for the traveller sync (horizon#36); swapped for a fake in tests.
+    @ObservationIgnored var travellerIO: TravellerRowsIO = .live
 
     // MARK: State
 
@@ -164,6 +166,115 @@ final class TripModeStore {
             ActionErrors.shared.report("go back to the trip dates", error)
             return false
         }
+    }
+
+    // MARK: Traveller sync (horizon#36)
+
+    /// The trip's `travelers` and attendee rows as the server has them now, or nil when either can't be
+    /// read in full (a failed read, a missing trip, or a full page: the rows would be a guess).
+    func preflight(tripID: UUID) async -> (serverTravellers: [String], rows: [TripAttendee])? {
+        #if DEBUG
+        if DemoMode.isActive { return nil }
+        #endif
+        do {
+            guard let travellers = try await travellerIO.readTravellers(tripID) else { return nil }
+            let rows = try await travellerIO.readRows(tripID, TravellerRowsIO.pageLimit)
+            guard rows.count < TravellerRowsIO.pageLimit else { return nil }
+            return (travellers, rows)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Brings the attendee rows in step with the traveller list after the trip itself saved. Reads the
+    /// rows again (the trip save may have raced another device), then writes only the plan. true = in step.
+    @discardableResult
+    func syncTravellers(tripID: UUID, familyID: UUID, original: [String], new: [String],
+                        roster: [FamilyMember], partyToTrip: Bool = false,
+                        reportsFailures: Bool = true) async -> Bool {
+        #if DEBUG
+        if DemoMode.isActive { return true }   // local state only: no session, no write
+        #endif
+        let epoch = LoadEpoch.current
+        let action = "update who's going"
+        do {
+            let rows = try await travellerIO.readRows(tripID, TravellerRowsIO.pageLimit)
+            guard rows.count < TravellerRowsIO.pageLimit else {
+                if reportsFailures { ActionErrors.shared.report("Couldn't \(action). The list is too long to check.") }
+                return false
+            }
+            guard LoadFlight.isCurrent(epoch) else { return false }
+            let plan = TravellerRowSync.plan(original: original, new: new, rows: rows, partyToTrip: partyToTrip) {
+                Self.uniqueMember(named: $0, in: roster)
+            }
+            if !plan.toGoing.isEmpty {
+                // Zero rows back = RLS refused it (2xx, no rows): never look saved.
+                guard try await travellerIO.setGoing(plan.toGoing) > 0 else { throw WriteRefused() }
+            }
+            if !plan.deletes.isEmpty {
+                _ = try await travellerIO.delete(plan.deletes)   // zero = already gone, which is fine
+            }
+            for member in plan.inserts {
+                do {
+                    guard try await travellerIO.insert(tripID, familyID, member) > 0 else { throw WriteRefused() }
+                } catch where TravellerRowsIO.isUniqueViolation(error) {
+                    continue   // someone else added this person first
+                }
+            }
+            flight.noteWrite()
+            await load(joining: false)
+            return true
+        } catch {
+            if reportsFailures, !ActionErrors.isCancellation(error) { ActionErrors.shared.report(action, error) }
+            flight.noteWrite()
+            await load(joining: false)
+            return false
+        }
+    }
+
+    /// The one roster member with this name (trimmed, case-insensitive); nil for none or several.
+    static func uniqueMember(named name: String, in roster: [FamilyMember]) -> UUID? {
+        let k = TravellerRowSync.key(name)
+        let hits = roster.filter { TravellerRowSync.key($0.name) == k }
+        return hits.count == 1 ? hits[0].id : nil
+    }
+
+    enum TripSaveOutcome: Equatable { case saved, notSaved, savedButSyncFailed }
+
+    /// The editor's save for a plan: for a trip, check the server first, merge, save the trip, run
+    /// `afterSave` (the start time), then sync the rows. `saveTrip` and `afterSave` report their own
+    /// failures. Parties are saved as before.
+    func saveWithTravellers(_ draft: Trip, originalTravellers: [String], originalKind: PlanKind,
+                            isNew: Bool, roster: [FamilyMember],
+                            saveTrip: (Trip) async -> Bool, afterSave: () async -> Bool) async -> TripSaveOutcome {
+        var draft = draft
+        let editorList = draft.travelers ?? []
+        guard draft.kind == .trip else {
+            guard await saveTrip(draft), await afterSave() else { return .notSaved }
+            return .saved
+        }
+        var merged = editorList
+        #if DEBUG
+        let demo = DemoMode.isActive
+        #else
+        let demo = false
+        #endif
+        if !isNew && !demo {
+            guard let server = await preflight(tripID: draft.id) else {
+                ActionErrors.shared.report("Couldn't check who's going. Nothing was saved.")
+                return .notSaved
+            }
+            merged = TravellerRowSync.mergedTravellers(server: server.serverTravellers,
+                                                       original: originalTravellers, new: editorList)
+        }
+        draft.travelers = merged.isEmpty ? nil : merged
+        guard await saveTrip(draft), await afterSave() else { return .notSaved }
+        let ok = await syncTravellers(tripID: draft.id, familyID: draft.familyID, original: originalTravellers,
+                                      new: merged, roster: roster, partyToTrip: originalKind != .trip,
+                                      reportsFailures: false)
+        if ok { return .saved }
+        ActionErrors.shared.report("Saved the trip, but couldn't update who's going. Tap Save to try again.")
+        return .savedButSyncFailed
     }
 
     private func save(_ trip: Trip, startsOn: String?, endsOn: String?, action: String) async -> Bool {

@@ -6,6 +6,7 @@ struct TripEditView: View {
     @Environment(TripsStore.self) private var trips
     @Environment(FamilyStore.self) private var family
     @Environment(EventsStore.self) private var events
+    @Environment(TripModeStore.self) private var tripMode
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: Trip
@@ -25,6 +26,10 @@ struct TripEditView: View {
     @State private var hasStartTime: Bool
     @State private var startTime: Date
     private let isNew: Bool
+    /// The travellers and kind when the editor opened: what her edit is measured against, so a
+    /// stale save keeps both her changes and anyone else's (horizon#36).
+    private let originalTravelers: [String]
+    private let originalKind: PlanKind
 
     init(trip: Trip) {
         _draft = State(initialValue: trip)
@@ -41,6 +46,8 @@ struct TripEditView: View {
         _hasStartTime = State(initialValue: TimeOfDay.components(trip.startTime) != nil)
         _startTime = State(initialValue: TimeOfDay.pickerDate(trip.startTime))
         isNew = trip.createdAt == nil && trip.name.isEmpty
+        originalTravelers = trip.travelers ?? []
+        originalKind = trip.kind
     }
 
     var body: some View {
@@ -195,23 +202,37 @@ struct TripEditView: View {
         draft.travelers = travelers.isEmpty ? nil : travelers
         draft.budget = Double(budgetText.filter(\.isNumber))
         if draft.createdBy == nil { draft.createdBy = family.currentMember?.id }
-        // A failed save keeps the editor and its draft up (the store reports why).
-        guard await trips.save(draft) else { return }
+        // A trip also keeps its attendee rows in step with the travellers (TripModeStore). A failure
+        // keeps the editor and its draft up; the store reports why.
+        if draft.kind == .trip {
+            await family.refreshIfStale()
+            guard family.rosterLoaded || family.hasLoaded else {
+                ActionErrors.shared.report("Couldn't check who's going. Nothing was saved.")
+                return
+            }
+        }
         // Only when it changed: a single-column patch (explicit null to clear).
         // No dates means no start time either.
         let newStart = (hasDates && hasStartTime) ? TimeOfDay.string(from: startTime) : nil
         let oldStart = TimeOfDay.components(draft.startTime)
             .map { String(format: "%02d:%02d:00", $0.hour ?? 0, $0.minute ?? 0) }
-        if newStart != oldStart {
-            guard await trips.saveStartTime(tripID: draft.id, time: newStart) else {
-                ActionErrors.shared.report("Couldn't save the start time. \(trips.errorMessage ?? "")")
-                return
-            }
-        }
+        let outcome = await tripMode.saveWithTravellers(
+            draft, originalTravellers: originalTravelers, originalKind: originalKind,
+            isNew: isNew, roster: family.members,
+            saveTrip: { await trips.save($0) },
+            afterSave: {
+                guard newStart != oldStart else { return true }
+                guard await trips.saveStartTime(tripID: draft.id, time: newStart) else {
+                    ActionErrors.shared.report("Couldn't save the start time. \(trips.errorMessage ?? "")")
+                    return false
+                }
+                return true
+            })
+        guard outcome == .saved else { return }
         // A dated trip automatically gets (and keeps in sync) a linked countdown.
         await events.syncCountdown(forTripID: draft.id, familyID: draft.familyID,
                                    name: draft.name, departDate: draft.departDate,
-startTime: newStart,
+                                   startTime: newStart,
                                    createdBy: family.currentMember?.userID)
         dismiss()
     }

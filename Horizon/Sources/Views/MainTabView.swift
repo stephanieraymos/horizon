@@ -546,6 +546,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showTemplates = false
     @State private var showTravelers = false
+    @State private var releaseStore = ReleaseNotesStore(client: supabase, appKey: "horizon")
     @AppStorage("notifications.enabled") private var notificationsEnabled = true
     /// horizon#5: default OFF until the on-device eval passes its gate.
     @AppStorage(CaptureRouter.onDeviceDefaultsKey) private var captureOnDevice = false
@@ -596,6 +597,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    AboutReleasesRow(store: releaseStore, tint: .horizonBrand)
                     LabeledContent("App", value: "Horizon")
                     LabeledContent("Backend", value: "Shared family project")
                 }

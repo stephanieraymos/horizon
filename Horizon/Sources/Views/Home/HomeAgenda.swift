@@ -1,0 +1,179 @@
+import SwiftUI
+import AppShellKit
+
+/// One agenda row: a kind tile, the title, when and where, and the countdown wording. The
+/// whole row is ONE plain Button; its context menu offers the same open (one gesture per row).
+struct HomeAgendaRow: View {
+    let item: HomeAgendaItem
+    let open: (HomeAgendaItem) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button { open(item) } label: {
+            HStack(spacing: Theme.Spacing.s + 4) {
+                KindIconTile(item.dataKind, symbol: item.symbol)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
+                    // At accessibility sizes the chip stacks under the title instead of squeezing it.
+                    if typeSize.isAccessibilitySize { chip.padding(.top, 2) }
+                }
+                Spacer(minLength: Theme.Spacing.s)
+                if !typeSize.isAccessibilitySize { chip }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button { open(item) } label: { Label(openLabel, systemImage: "arrow.up.right") }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(openLabel)
+    }
+
+    private var chip: some View {
+        KindChip(item.dataKind, item.wording.text)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var subtitle: String {
+        [item.whenText, item.detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var openLabel: String {
+        switch item.kind {
+        case .plan, .reservation: "Open plan"
+        case .date:               "Open date"
+        case .countdown:          "Open countdown"
+        }
+    }
+}
+
+/// Rows in one card with dividers between them.
+struct HomeAgendaCard: View {
+    let items: [HomeAgendaItem]
+    let open: (HomeAgendaItem) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                HomeAgendaRow(item: item, open: open)
+                if item.id != items.last?.id { Divider() }
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.m)
+        .padding(.vertical, Theme.Spacing.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
+    }
+}
+
+/// "Before that": what happens before the hero, drawn only when something does.
+struct HomeBeforeThat: View {
+    let item: HomeAgendaItem
+    let open: (HomeAgendaItem) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            Text("Before that").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .textCase(.uppercase).accessibilityAddTraits(.isHeader)
+            HomeAgendaCard(items: [item], open: open)
+        }
+    }
+}
+
+/// The agenda: filter chips, then Today / Next 7 days / months, every row opening something.
+struct HomeAgenda: View {
+    let model: HomeAgendaModel
+    @Binding var filter: HomeAgendaFilter
+    let open: (HomeAgendaItem) -> Void
+    let showAllCountdowns: () -> Void
+
+    @AppStorage("events.showBirthdays") private var showBirthdays = true
+    @AppStorage("events.showHolidays") private var showHolidays = true
+    @AppStorage("countdowns.showPeriods") private var showPeriods = true
+
+    var body: some View {
+        let sections = model.sections(for: filter)
+        VStack(alignment: .leading, spacing: Theme.Spacing.s + 4) {
+            SectionHeader(kind: .itinerary, title: "Agenda",
+                          meta: "\(model.items.filter { $0.matches(filter) }.count)")
+            chips
+            if sections.isEmpty {
+                Text("Nothing of this kind is coming up.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Theme.Spacing.m)
+                    .horizonCard()
+            }
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(section.title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .textCase(.uppercase).accessibilityAddTraits(.isHeader)
+                    HomeAgendaCard(items: section.items, open: open)
+                }
+            }
+            Button(action: showAllCountdowns) {
+                Label("All countdowns", systemImage: "hourglass").font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .tint(DataKind.countdown.color)
+            .frame(minHeight: 44)
+            shownLine
+        }
+    }
+
+    // MARK: Filter chips
+
+    private var chips: some View {
+        TopPinnedHorizontalScrollView {
+            HStack(spacing: Theme.Spacing.s) {
+                ForEach(HomeAgendaFilter.allCases) { f in
+                    Button { filter = f } label: {
+                        Text(f.title).font(.subheadline.weight(.semibold))
+                            .foregroundStyle(filter == f ? HorizonPrimaryButtonStyle.label : FamilyPalette.ink)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .frame(minHeight: 44)
+                            .background(filter == f ? HorizonPrimaryButtonStyle.fill : Theme.Colors.card, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.Colors.hairline))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == f ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filter the agenda")
+    }
+
+    // MARK: Birthdays and holidays line (H-46)
+
+    private var shownLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(shownText).font(.footnote).foregroundStyle(.secondary)
+            Menu {
+                Toggle(isOn: $showBirthdays) { Label("Birthdays from People", systemImage: "birthday.cake") }
+                Toggle(isOn: $showHolidays) { Label("Holidays", systemImage: "star") }
+                Toggle(isOn: $showPeriods) { Label("This month & year", systemImage: "chart.bar.fill") }
+            } label: {
+                Text("Change").font(.footnote.weight(.semibold))
+            }
+        }
+    }
+
+    private var shownText: String {
+        switch (showBirthdays, showHolidays) {
+        case (true, true):   "Showing birthdays from People and holidays."
+        case (true, false):  "Showing birthdays from People. Holidays are hidden."
+        case (false, true):  "Showing holidays. Birthdays from People are hidden."
+        case (false, false): "Birthdays and holidays are hidden."
+        }
+    }
+}

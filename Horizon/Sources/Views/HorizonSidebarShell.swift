@@ -48,6 +48,15 @@ struct HorizonSidebarShell: View {
                     }
                 }
                 Section {
+                    // Notes is a sheet over whatever tab is open, not a destination, so it is a
+                    // button row (a tag would select nothing and keep the old tab highlighted).
+                    Button {
+                        continuity.openNote = nil
+                        continuity.showsNotes = true
+                    } label: {
+                        Label("Notes", systemImage: "note.text")
+                    }
+                    .foregroundStyle(.primary)
                     Label("Settings", systemImage: "gearshape").tag(Self.settingsID)
                 }
             }
@@ -69,6 +78,10 @@ struct HorizonSidebarShell: View {
                     }
                 }
         }
+        // Presented here (not by Home) so the Notes row works from every tab; Home skips its own
+        // sheet in this shell so two presenters never share the flag.
+        .sheet(isPresented: Binding(get: { continuity.showsNotes },
+                                    set: { continuity.showsNotes = $0 })) { NotesTabView() }
         .onChange(of: selection.wrappedValue, initial: true) { _, id in
             columns = (!showsSettings && id == HorizonTab.events.rawValue) ? .detailOnly : .all
         }

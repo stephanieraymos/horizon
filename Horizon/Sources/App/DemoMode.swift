@@ -198,6 +198,35 @@ enum DemoMode {
         }
     }
 
+    /// Reservations for Home's agenda: a few across the seeded plans (Maui, Omakase night, Tahoe).
+    /// `loading` / `failed` / `empty` leave the store as the state asks (empty: none).
+    @MainActor
+    static func seedDashboard(_ dashboard: DashboardStore, trips: TripsStore) {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        func at(_ days: Int, hour: Int) -> Date {
+            cal.date(byAdding: .hour, value: hour, to: cal.date(byAdding: .day, value: days, to: today)!)!
+        }
+        func trip(_ name: String) -> Trip? { trips.trips.first { $0.name == name } }
+        var rows: [Reservation] = []
+        if let t = trip("Maui") {
+            rows.append(Reservation(familyID: t.familyID, tripID: t.id, type: .flight, title: "Flight to OGG",
+                                    startAt: at(12, hour: 7)))
+            rows.append(Reservation(familyID: t.familyID, tripID: t.id, type: .lodging, title: "Kaanapali Beach Hotel",
+                                    startAt: at(12, hour: 15)))
+        }
+        if let t = trip("Omakase night") {
+            rows.append(Reservation(familyID: t.familyID, tripID: t.id, type: .dining, title: "Kusakabe, 7:30",
+                                    startAt: at(6, hour: 19)))
+        }
+        if let t = trip("Tahoe weekend") {
+            rows.append(Reservation(familyID: t.familyID, tripID: t.id, type: .activity, title: "Kayak rental",
+                                    startAt: at(0, hour: 23)))
+        }
+        if state == .empty { rows = [] }
+        dashboard.replaceForDemo(rows)
+    }
+
     /// Date nights for the Dates tab: an upcoming one with a photo and who's going, an idea, a memory.
     /// Built by decoding row JSON, so the model's Popcorn-owned `with_person_ids` needs no setter.
     @MainActor

@@ -1,9 +1,9 @@
 import SwiftUI
 import AppShellKit
 
-/// The landing tab — a heartbeat across everything: the next trip and its
-/// countdown, upcoming reservations, this week's dates, and the nearest
-/// countdown milestone.
+/// The landing tab, Layout A (redesign H1): a hero for the plan she is on or the next one,
+/// what comes before it, one agenda of everything upcoming (plans, bookings, dates,
+/// countdowns) with filter chips, and a Looking back rail.
 struct HomeView: View {
     @Environment(TripsStore.self) private var trips
     @Environment(DateNightsStore.self) private var dates
@@ -21,6 +21,11 @@ struct HomeView: View {
     private var openTrip: Binding<Trip?> { continuity.pushedTrip(in: .home) }
     private var openCountdown: Binding<CountdownRoute?> { continuity.pushedCountdown(in: .home) }
     @State private var showSettings = false
+    @State private var filter: HomeAgendaFilter = .all
+    @State private var editingDate: DateNight?
+    @State private var creatingDate = false
+    @State private var creatingCountdown = false
+    @State private var newPlanKind: PlanKind?
     /// Held by MainTabView so the Notes sheet survives a fold (horizon#9).
     @Environment(ShellContinuity.self) private var continuity
     /// Width of the page itself (not the screen), so a narrow Split View window or
@@ -34,16 +39,9 @@ struct HomeView: View {
     @Environment(\.verticalSizeClass) private var vSizeClass
     private var inSidebarShell: Bool { hSizeClass == .regular && vSizeClass == .regular }
 
-    /// Two columns are for iPad / Mac widths only. The Duo's inner display (669pt)
-    /// minus the sidebar column lands well under this, so it stays single-column.
-    private var isWide: Bool { availableWidth >= 700 }
-
-    private var hasLeft: Bool { !dashboard.upcomingReservations.isEmpty || !weekDates.isEmpty }
-    private var hasRight: Bool { !comingUp.isEmpty }
-    /// Only when both columns have something, and not at accessibility text sizes.
-    private var useTwoColumns: Bool {
-        isWide && hasLeft && hasRight && typeSize < .accessibility1
-    }
+    /// Reminders were scheduled for the nearest six bookings when Home read six; keep that
+    /// (iOS holds 64 pending requests) now that the dashboard loads more for the agenda.
+    private static let notificationReservationCap = 6
 
     /// Last notification reschedule: `sync` wipes and re-adds every pending request,
     /// so it runs only when its inputs changed or after a while, not per remount.
@@ -52,7 +50,7 @@ struct HomeView: View {
     private var notificationKey: String {
         [notificationsEnabled ? "1" : "0",
          trips.upcoming.map { "\($0.id)" }.joined(separator: ","),
-         dashboard.upcomingReservations.map { "\($0.id)" }.joined(separator: ","),
+         notificationReservations.map { "\($0.id)" }.joined(separator: ","),
          dates.upcoming.map { "\($0.id)" }.joined(separator: ","),
          allCountdowns.map { "\($0.id)" }.joined(separator: ",")].joined(separator: "|")
     }
@@ -62,7 +60,7 @@ struct HomeView: View {
         if let last = Self.lastNotificationSync, last.key == key,
            Date().timeIntervalSince(last.at) < 3600 { return }
         await NotificationManager.sync(trips: trips.upcoming,
-                                       reservations: dashboard.upcomingReservations,
+                                       reservations: notificationReservations,
                                        dates: dates.upcoming,
                                        countdowns: allCountdowns,
                                        enabled: notificationsEnabled)
@@ -71,72 +69,50 @@ struct HomeView: View {
     }
 
 
+
+
     // AppShell owns the NavigationStack for this tab; this root is bare. Trip
     // pushes go through `openTrip` + .navigationDestination(item:) so no path
     // binding (which the shared shell doesn't expose) is needed.
     var body: some View {
+        let model = agendaModel
+        let state = loadState(model: model)
         ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let trip = heroTrip {
-                        nextTripCard(trip)
-                    }
-                    if useTwoColumns {
-                        // iPad / wide Mac windows: two columns instead of one
-                        // stretched stack.
-                        HStack(alignment: .top, spacing: 22) {
-                            VStack(alignment: .leading, spacing: 22) {
-                                if !dashboard.upcomingReservations.isEmpty { reservationsSection }
-                                if !weekDates.isEmpty { datesSection }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .top)
-                            VStack(alignment: .leading, spacing: 22) {
-                                if !comingUp.isEmpty { comingUpSection }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .top)
-                        }
-                    } else {
-                        if !dashboard.upcomingReservations.isEmpty {
-                            reservationsSection
-                        }
-                        if !weekDates.isEmpty {
-                            datesSection
-                        }
-                        if !comingUp.isEmpty {
-                            comingUpSection
-                        }
-                    }
-                    if isEmpty {
-                        ContentUnavailableView(
-                            "Nothing scheduled yet",
-                            systemImage: "sparkles",
-                            description: Text("Plan a trip or a date, or add a countdown — it'll show up here."))
-                            .padding(.top, 40)
-                    }
-                }
-                .padding()
-                // Readable width: one column caps at 672 so the dashboard is not an
-                // iPhone screen pulled wide; two columns get a wider cap.
-                .frame(maxWidth: useTwoColumns ? 1100 : 672)
-                .frame(maxWidth: .infinity)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
-            .navigationTitle(greeting)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button {
-                            continuity.openNote = nil
-                            continuity.showsNotes = true
-                        } label: { Label("Notes", systemImage: "note.text") }
-                        if !inSidebarShell {
-                            Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                        }
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    }
+            VStack(alignment: .leading, spacing: 22) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                LoadStateView(state: state, retry: { Task { await reload() } }, empty: { emptyState(model) }) {
+                    if state == .loading { skeleton } else { content(model) }
                 }
             }
-        .sheet(isPresented: Binding(get: { continuity.showsNotes },
+            .padding()
+            // Readable width: one column caps at 672 so the dashboard is not an
+            // iPhone screen pulled wide; two columns get a wider cap.
+            .frame(maxWidth: useTwoColumns(model) ? HomeLayout.doubleColumnMax : HomeLayout.singleColumnMax)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.Colors.background)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .navigationTitle(greeting)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    continuity.openNote = nil
+                    continuity.showsNotes = true
+                } label: { Label("Notes", systemImage: "note.text").labelStyle(.iconOnly) }
+                .accessibilityLabel("Notes")
+            }
+            // The sidebar shell has its own Settings row.
+            if !inSidebarShell {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape").labelStyle(.iconOnly) }
+                        .accessibilityLabel("Settings")
+                }
+            }
+        }
+        // In the sidebar shell the shell itself presents Notes (its row opens it from any tab).
+        .sheet(isPresented: Binding(get: { !inSidebarShell && continuity.showsNotes },
                                     set: { continuity.showsNotes = $0 })) { NotesTabView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .navigationDestination(item: openTrip) { TripDetailView(trip: $0, editsAboveShell: true) }
@@ -146,6 +122,11 @@ struct HomeView: View {
         .navigationDestination(isPresented: continuity.showsAllCountdowns(in: .home)) {
             CountdownsView(pushKey: .home, nested: true)
         }
+        // Editors open above the shell so a fold keeps the draft (horizon#9).
+        .foldSafeSheet(item: $editingDate, aboveShell: true) { DateNightEditView(existing: $0) }
+        .foldSafeSheet(isPresented: $creatingDate, aboveShell: true) { DateNightEditView(existing: nil) }
+        .editorAboveShell($creatingCountdown) { .event(existing: nil) }
+        .editorAboveShell($newPlanKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
         .task {
             await trips.refreshIfStale()
             if dates.dates.isEmpty { await dates.load() }
@@ -155,36 +136,175 @@ struct HomeView: View {
             await dashboard.loadIfStale()
             await syncNotificationsIfNeeded()
         }
-        .refreshable {
-            await trips.load(joining: false); await dates.load(); await events.load(joining: false); await tripMode.load(joining: false); await dashboard.load()
+        .refreshable { await reload() }
+    }
+
+    private func reload() async {
+        await trips.load(joining: false); await dates.load(); await events.load(joining: false)
+        await tripMode.load(joining: false); await dashboard.load()
+    }
+
+    // MARK: Content
+
+    @ViewBuilder
+    private func content(_ model: HomeAgendaModel) -> some View {
+        let wide = useTwoColumns(model)
+        VStack(alignment: .leading, spacing: 22) {
+            if dashboard.loadError != nil {
+                // Bookings failed, the rest is fine: say so instead of silently omitting them.
+                HStack(spacing: Theme.Spacing.s) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("Couldn't load your bookings.").font(.subheadline)
+                    Spacer(minLength: 0)
+                    Button("Try again") { Task { await dashboard.load() } }
+                        .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                }
+                .padding(Theme.Spacing.m)
+                .horizonCard()
+            }
+            if model.isEmpty {
+                // Nothing upcoming (there is a past, or the months and years to look back on).
+                quietCard
+                lookingBack(model)
+            } else if wide {
+                HStack(alignment: .top, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 22) { left(model) }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                    VStack(alignment: .leading, spacing: 22) { right(model) }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                }
+            } else {
+                left(model)
+                right(model)
+            }
         }
     }
 
+    @ViewBuilder
+    private func left(_ model: HomeAgendaModel) -> some View {
+        if let hero = model.hero {
+            HomeHero(trip: hero, tripModeAway: tripModeAway) { openTrip.wrappedValue = hero }
+        }
+        if let before = model.beforeThat { HomeBeforeThat(item: before, open: open) }
+    }
+
+    @ViewBuilder
+    private func right(_ model: HomeAgendaModel) -> some View {
+        if !model.items.isEmpty {
+            HomeAgenda(model: model, filter: $filter, open: open,
+                       showAllCountdowns: { continuity.showsAllCountdowns(in: .home).wrappedValue = true })
+        }
+        lookingBack(model)
+    }
+
+    private func lookingBack(_ model: HomeAgendaModel) -> some View {
+        LookingBack(data: model.lookingBack, todayOrdinal: model.todayOrdinal) { openTrip.wrappedValue = $0 }
+    }
+
+    /// Every row opens something: a plan (for a plan or a booking), a countdown or
+    /// birthday detail, or the date's editor.
+    private func open(_ item: HomeAgendaItem) {
+        switch item.target {
+        case .trip(let trip):       openTrip.wrappedValue = trip
+        case .countdown(let route): openCountdown.wrappedValue = route
+        case .date(let date):       editingDate = date
+        }
+    }
+
+    // MARK: States
+
+    private var skeleton: some View {
+        VStack(spacing: Theme.Spacing.s) {
+            ForEach(0..<3, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Placeholder title").font(.headline)
+                    Text("Placeholder detail text").font(.subheadline)
+                    if i == 0 { Text("Placeholder detail").font(.subheadline) }
+                }
+                .frame(maxWidth: .infinity, minHeight: i == 0 ? 160 : 80, alignment: .leading)
+                .padding(Theme.Spacing.m)
+                .horizonCard()
+            }
+        }
+    }
+
+    private var canEdit: Bool { family.currentMember?.role == .admin }
+
+    private var addButtons: some View {
+        VStack(spacing: Theme.Spacing.s) {
+            Button { newPlanKind = .trip } label: { Label("Plan a trip", systemImage: "airplane") }
+                .buttonStyle(HorizonPrimaryButtonStyle())
+            Button { creatingDate = true } label: { Label("Add a date", systemImage: "heart") }
+                .buttonStyle(.bordered).tint(DataKind.date.color)
+            if canEdit {
+                Button { creatingCountdown = true } label: { Label("Add a countdown", systemImage: "hourglass") }
+                    .buttonStyle(.bordered).tint(DataKind.countdown.color)
+            }
+        }
+    }
+
+    /// Nothing at all, ever: no plans, dates, countdowns or past trips.
+    private func emptyState(_ model: HomeAgendaModel) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            EmptyStateCard(kind: .itinerary, title: "Nothing scheduled yet",
+                           message: "Plan a trip or a date, or add a countdown. It shows up here with its countdown.") {
+                addButtons
+            }
+            lookingBack(model)
+        }
+    }
+
+    /// Something exists, but nothing is ahead.
+    private var quietCard: some View {
+        EmptyStateCard(kind: .itinerary, title: "Nothing coming up",
+                       message: "Nothing is planned from here on. Start something, or look back below.") {
+            addButtons
+        }
+    }
+
+    /// Unknown is not empty: until trips and countdowns have loaded once it is loading (or failed, if a
+    /// load errored); after that a refresh that fails keeps what is shown.
+    private func loadState(model: HomeAgendaModel) -> LoadState {
+        #if DEBUG
+        if let forced = DemoMode.forcedLoadState { return forced }
+        #endif
+        let eventsFailed = events.error != nil && events.lastLoadFailure != nil
+        if !(trips.hasLoaded && events.hasLoaded) {
+            if trips.loadError != nil || eventsFailed {
+                return .failed(trips.loadError ?? events.error ?? "Couldn't load Home.")
+            }
+            return .loading
+        }
+        if model.isEmpty {
+            if !dashboard.hasLoaded {
+                return dashboard.loadError.map { .failed($0) } ?? .loading
+            }
+            return model.lookingBack.hasAnything || hasPastActivity ? .loaded : .empty
+        }
+        return .loaded
+    }
+
+    /// Dates she has had, so a quiet Home with history is "nothing coming up", not "nothing yet".
+    private var hasPastActivity: Bool { !dates.past.isEmpty }
+
     // MARK: Derived
+
+    private func useTwoColumns(_ model: HomeAgendaModel) -> Bool {
+        HomeLayout.usesTwoColumns(width: availableWidth, typeSize: typeSize)
+            && !model.isEmpty && (model.hero != nil || model.beforeThat != nil) && !model.items.isEmpty
+    }
 
     private var greeting: String {
         let name = family.currentMember?.name.split(separator: " ").first.map(String.init)
         return name.map { "Hi, \($0)" } ?? "Home"
     }
 
-    private var nextTrip: Trip? { trips.upcoming.first }
+    private var notificationReservations: [Reservation] {
+        Array(dashboard.upcomingReservations.prefix(Self.notificationReservationCap))
+    }
 
     /// Trip Mode for today (horizon#22). `unknown` while anything it reads is loading or failed.
     private var tripModeAway: TripModeAway? { tripMode.state(trips: trips, family: family).away }
-
-    /// While Trip Mode is on, the hero is the trip she is on, not the next one to leave.
-    private var heroTrip: Trip? {
-        if let away = tripModeAway, let trip = trips.trips.first(where: { $0.id.uuidString == away.tripID }) {
-            return trip
-        }
-        return nextTrip
-    }
-
-    /// Dates scheduled within the next 7 days.
-    private var weekDates: [DateNight] {
-        let weekOut = Calendar.current.date(byAdding: .day, value: 7, to: Date()) ?? Date()
-        return dates.upcoming.filter { ($0.scheduledAt ?? .distantFuture).isOnOrBefore(weekOut) }
-    }
 
     /// Everything counting down — the same list the Countdowns tab shows.
     private var allCountdowns: [Countdown] {
@@ -194,162 +314,10 @@ struct HomeView: View {
             showBirthdays: showBirthdays, showHolidays: showHolidays)
     }
 
-    /// The next four, minus the plan the hero card already shows. Replaces a
-    /// "Birthdays" card and an "Events" card that each showed two — and the
-    /// Events one was mostly the trip copies syncCountdown writes, so a trip in
-    /// the hero card also appeared underneath it.
-    private var comingUp: [Countdown] {
-        Array(allCountdowns.filter { $0.trip?.id == nil || $0.trip?.id != heroTrip?.id }.prefix(4))
-    }
-
-    private var isEmpty: Bool {
-        heroTrip == nil && dashboard.upcomingReservations.isEmpty && weekDates.isEmpty
-            && comingUp.isEmpty
-    }
-
-    // MARK: Cards
-
-    private func nextTripCard(_ trip: Trip) -> some View {
-        Button { openTrip.wrappedValue = trip } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                CoverImage(cover: trip.coverPhotoURL,
-                           focus: UnitPoint(x: trip.coverFocusX, y: trip.coverFocusY)) {
-                    LinearGradient(colors: [Theme.Colors.brand.opacity(0.7), Theme.Colors.brand.opacity(0.35)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-                .frame(height: 150)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(alignment: .bottomLeading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(trip.name).font(.title3.bold()).foregroundStyle(.white)
-                        if let dest = trips.destination(for: trip)?.name ?? trip.destination {
-                            Text(dest).font(.subheadline).foregroundStyle(.white.opacity(0.9))
-                        }
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LinearGradient(colors: [.clear, .black.opacity(0.55)],
-                                               startPoint: .top, endPoint: .bottom))
-                }
-
-                HStack {
-                    if let away = tripModeAway, away.tripID == trip.id.uuidString {
-                        Label("Day \(away.dayNumber) of \(away.totalDays)", systemImage: "airplane.departure")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.Colors.brand)
-                            .contentTransition(.numericText())
-                            .accessibilityLabel("Trip Mode on, day \(away.dayNumber) of \(away.totalDays)")
-                    } else {
-                        Label(tripCountdownText(trip), systemImage: "timer")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.Colors.brand)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                }
-                .padding(12)
-            }
-            .background(Color(.secondarySystemGroupedBackground))
-            // Clip the whole card (cover, dark text overlay, and background) to one
-            // rounded shape so the cover's corners match the card instead of the
-            // square-cornered image poking past the rounded background.
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func tripCountdownText(_ trip: Trip) -> String {
-        if trip.departDate == nil { return "\(trip.name): \(trip.countdownText)" }
-        let text = trip.countdownText
-        return trip.countdownWording.isUnderWay || text == "Today" || text == "Tomorrow" || text == "Yesterday"
-            ? "\(trip.name): \(text)" : "\(trip.name) \(text)"
-    }
-
-    private var reservationsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Upcoming").font(.headline)
-            ForEach(dashboard.upcomingReservations) { res in
-                HStack(spacing: 12) {
-                    Image(systemName: res.type.systemImage)
-                        .foregroundStyle(Theme.Colors.brand).frame(width: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(res.title.isEmpty ? res.type.label : res.title).font(.subheadline.weight(.medium))
-                        if let name = trips.trips.first(where: { $0.id == res.tripID })?.name {
-                            Text(name).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if let start = res.startAt {
-                        Text(start, format: .dateTime.month(.abbreviated).day().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private var datesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("This week's dates").font(.headline)
-            ForEach(weekDates) { d in
-                HStack(spacing: 12) {
-                    Image(systemName: "heart.fill").foregroundStyle(.pink).frame(width: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(d.title).font(.subheadline.weight(.medium))
-                        if let loc = d.primaryLocationName {
-                            Text(loc).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    if let when = d.scheduledAt {
-                        Text(when, format: .dateTime.weekday().hour().minute())
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private var comingUpSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("Coming up", systemImage: "hourglass")
-                    .font(.headline).foregroundStyle(Theme.Colors.brand)
-                Spacer()
-                // A push held in `ShellContinuity`, not a NavigationLink, so a fold
-                // pushes the list (and whatever it opened) again (horizon#9).
-                Button { continuity.showsAllCountdowns(in: .home).wrappedValue = true } label: {
-                    Text("See all").font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.borderless)
-            }
-            ForEach(comingUp) { item in
-                Button { open(item) } label: { CountdownRow(item: item, showsChevron: true) }
-                    .buttonStyle(.plain)
-                if item.id != comingUp.last?.id { Divider() }
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    /// A plan opens; a countdown or a People birthday opens its detail — the
-    /// live clock, the time and the note.
-    private func open(_ item: Countdown) {
-        switch item.source {
-        case .plan(let trip):                       openTrip.wrappedValue = trip
-        case .countdown(let e):                     openCountdown.wrappedValue = .countdown(e)
-        case .birthday(let e):                      openCountdown.wrappedValue = .birthday(e)
-        }
+    private var agendaModel: HomeAgendaModel {
+        HomeAgendaModel.build(.init(
+            trips: trips.trips, countdowns: allCountdowns,
+            reservations: dashboard.upcomingReservations, dates: dates.upcoming,
+            tripModeTripID: tripModeAway.flatMap { UUID(uuidString: $0.tripID) }))
     }
 }

@@ -19,6 +19,7 @@ struct TripHeader: View {
     let onEditStartTime: () -> Void
     let onShowPeople: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var coverHeight: CGFloat = 170
     @ScaledMetric(relativeTo: .body) private var compactCoverHeight: CGFloat = 110
 
@@ -58,19 +59,27 @@ struct TripHeader: View {
             HStack {
                 Button(action: onReframe) {
                     Label("Reframe", systemImage: "crop")
+                        .labelStyle(CoverPillLabelStyle(iconOnly: typeSize.isAccessibilitySize))
                         .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : 10).padding(.vertical, 6)
+                        .frame(minWidth: typeSize.isAccessibilitySize ? 44 : 0, minHeight: typeSize.isAccessibilitySize ? 44 : 0)
                         .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
                         .contentShape(Capsule())
+                        .accessibilityLabel("Reframe")
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 PhotosPicker(selection: $coverItem, matching: .images) {
                     Label("Change", systemImage: "camera.fill")
+                        .labelStyle(CoverPillLabelStyle(iconOnly: typeSize.isAccessibilitySize))
                         .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : 10).padding(.vertical, 6)
+                        .frame(minWidth: typeSize.isAccessibilitySize ? 44 : 0, minHeight: typeSize.isAccessibilitySize ? 44 : 0)
                         .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
                         .contentShape(Capsule())
+                        .accessibilityLabel("Change")
                 }
                 .buttonStyle(.plain)
             }
@@ -210,6 +219,18 @@ struct TripHeader: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(trip.kind.peopleLabel): \(names.joined(separator: ", "))")
             .accessibilityHint("Shows the overview")
+        }
+    }
+}
+
+/// Cover pill label: icon + title, or the icon alone at accessibility sizes (the title would wrap letter by letter).
+private struct CoverPillLabelStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            configuration.icon
+        } else {
+            HStack(spacing: 4) { configuration.icon; configuration.title }
         }
     }
 }

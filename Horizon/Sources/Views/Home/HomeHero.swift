@@ -24,15 +24,7 @@ struct HomeHero: View {
             VStack(alignment: .leading, spacing: 0) {
                 cover
                 VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-                    HStack(spacing: Theme.Spacing.s) {
-                        KindChip(.itinerary, isOnIt ? "On this trip" : "Next trip", symbol: trip.kind.systemImage)
-                        Text(trip.status.label(for: trip.kind))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
+                    statusRow
                     Text(trip.name).font(.title2.bold()).foregroundStyle(FamilyPalette.ink)
                         .multilineTextAlignment(.leading)
                     if let destination {
@@ -54,6 +46,23 @@ struct HomeHero: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Opens the plan")
+    }
+
+    /// Chip, status and chevron on one row; stacked at accessibility sizes so nothing squeezes.
+    private var statusRow: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.s))
+                                                  : AnyLayout(HStackLayout(spacing: Theme.Spacing.s))
+        return layout {
+            KindChip(.itinerary, isOnIt ? "On this trip" : "Next trip", symbol: trip.kind.systemImage)
+            Text(trip.status.label(for: trip.kind))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+        }
     }
 
     // MARK: Cover

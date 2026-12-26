@@ -105,6 +105,9 @@ struct HomeView: View {
             // iPhone screen pulled wide; two columns get a wider cap.
             .frame(maxWidth: useTwoColumns(model) ? HomeLayout.doubleColumnMax : HomeLayout.singleColumnMax)
             .frame(maxWidth: .infinity)
+            // Never wider than the scroll view: one over-wide child must not widen (and so re-centre
+            // and clip) the whole page at accessibility sizes (redesign D1).
+            .containerRelativeFrame(.horizontal)
         }
         .background(Theme.Colors.background)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }

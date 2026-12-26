@@ -44,7 +44,9 @@ struct HomeAgendaRow: View {
 
     private var chip: some View {
         KindChip(item.dataKind, item.wording.text)
-            .fixedSize(horizontal: true, vertical: false)
+            // Rigid width only while it fits beside the title; at accessibility sizes it may wrap, or a
+            // wide chip made the whole page wider than the screen (redesign D1).
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
     }
 
     private var subtitle: String {

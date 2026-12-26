@@ -51,27 +51,23 @@ struct QuickAddBar: View {
                     try? await Task.sleep(for: .seconds(6))
                     if !Task.isCancelled { dismissNotice() }
                 }
-            } else if let route {
+            } else if let route, !typeSize.isAccessibilitySize {
                 Text(QuickAddRouter.hint(for: route))
                     .font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal, Theme.Spacing.xs)
             }
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                                                      : AnyLayout(HStackLayout(spacing: Theme.Spacing.s))
-            layout {
-                if typeSize.isAccessibilitySize {
-                    HStack { plusMenu; Spacer(minLength: 0); addButton }
-                    field
-                } else {
-                    plusMenu
-                    field
-                    addButton
-                }
+            // One row at every size (menu, field, Add). At accessibility sizes Add is an icon-only circle
+            // and the bar's own text is capped, so it never takes a quarter of the screen (redesign D3).
+            HStack(spacing: Theme.Spacing.s) {
+                plusMenu
+                field
+                if typeSize.isAccessibilitySize { addIconButton } else { addButton }
             }
         }
         .padding(.horizontal, Theme.Spacing.m)
         .padding(.vertical, Theme.Spacing.xs)
         .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .background(Theme.Colors.background)
         .overlay(alignment: .top) { Rectangle().fill(Theme.Colors.hairline).frame(height: 1) }
     }
@@ -93,6 +89,7 @@ struct QuickAddBar: View {
     private var field: some View {
         TextField("Add to this plan", text: $text)
             .focused($focused)
+            .lineLimit(1)
             .submitLabel(.done)
             .onSubmit(send)
             .padding(.horizontal, Theme.Spacing.s)
@@ -108,6 +105,18 @@ struct QuickAddBar: View {
             .tint(Theme.Colors.brand)
             .frame(minHeight: 44)
             .disabled(route == nil)
+    }
+
+    private var addIconButton: some View {
+        Button(action: send) {
+            Image(systemName: "arrow.up.circle.fill").font(.title2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .tint(Theme.Colors.brand)
+        .disabled(route == nil)
+        .accessibilityLabel("Add")
     }
 
     private func send() {

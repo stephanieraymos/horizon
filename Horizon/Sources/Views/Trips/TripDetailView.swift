@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import AppShellKit
+import UIKit
 
 struct TripDetailView: View {
     let trip: Trip
@@ -10,6 +11,7 @@ struct TripDetailView: View {
     @Environment(EventsStore.self) private var events
     @Environment(TripModeStore.self) private var tripMode
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Absent when hosted outside `MainTabView` (RootView's deep-link sheet).
@@ -23,6 +25,10 @@ struct TripDetailView: View {
     @State private var showEdit = false
     @State private var confirmDelete = false
     @State private var editingReservation: Reservation?
+    /// The booking whose detail sheet is up (card tap), and the editor it hands off to.
+    @State private var viewingReservation: Reservation?
+    @State private var pendingEdit: Reservation?
+    @State private var deletingReservation: Reservation?
     /// A pasted booking waiting for the paste sheet to finish closing, then
     /// opened in the editor from that sheet's `onDismiss` (no timed wait).
     @State private var pendingReview: Reservation?
@@ -387,6 +393,18 @@ struct TripDetailView: View {
         .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell) { res in
             ReservationEditView(reservation: res).environment(detail)
         }
+        .foldSafeSheet(item: $viewingReservation, aboveShell: editsAboveShell,
+                       onDismiss: openPendingEdit) { res in
+            BookingDetailView(
+                reservation: res, tripName: current.name,
+                screenshots: detail.documents.filter { $0.reservationID == res.id && $0.isImage },
+                onEdit: {
+                    // The editor opens from this sheet's onDismiss (no timed wait).
+                    pendingEdit = res
+                    viewingReservation = nil
+                },
+                onDelete: { await detail.deleteReservation(res) })
+        }
         .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell) { ctx in
             ItineraryActivityEditView(store: detail, activity: ctx.activity,
                                       fromDayID: ctx.fromDayID, initialDate: ctx.date)
@@ -450,6 +468,13 @@ struct TripDetailView: View {
         } message: { message in Text(message) }
         // Every foldSafeSheet above and in the sections: closing one reloads only this plan.
         .environment(\.sheetOwnerTripID, trip.id)
+    }
+
+    /// A booking detail's Edit: opens the editor once the detail sheet has finished closing.
+    private func openPendingEdit() {
+        guard let res = pendingEdit else { return }
+        pendingEdit = nil
+        editingReservation = res
     }
 
     private func openPendingReview() {
@@ -583,45 +608,67 @@ startTime: current.startTime,
         VStack(alignment: .leading, spacing: 10) {
             // "Bookings" for a party or dinner: venue, catering, tickets — not flights.
             sectionHeader(current.kind.isTravel ? "Reservations" : "Bookings") {
-                Menu {
-                    Button("Paste confirmation…", systemImage: "doc.on.clipboard") {
-                        showPasteReservation = true
-                    }
-                    Divider()
-                    ForEach(current.kind.bookingTypes, id: \.self) { type in
-                        Button(type.label, systemImage: type.systemImage) {
-                            editingReservation = Reservation(familyID: current.familyID,
-                                                             tripID: current.id, type: type)
-                        }
-                    }
-                } label: { Image(systemName: "plus.circle.fill").font(.title3) }
-                .accessibilityLabel("Add booking")
+                Menu { addBookingItems } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                    .accessibilityLabel("Add booking")
             }
 
             if detail.reservations.isEmpty {
                 emptyHint(current.kind.isTravel
                           ? "No flights, lodging, or bookings yet."
                           : "No bookings yet — venue, catering, rentals.")
+                Menu { addBookingItems } label: {
+                    Label("Add booking", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(Theme.Spacing.m)
+                        .foregroundStyle(DataKind.booking.color)
+                        .background(DataKind.booking.tint,
+                                    in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                }
             } else {
-                ForEach(detail.reservationsByType, id: \.type) { group in
-                    ForEach(group.items) { res in
-                        ReservationCard(reservation: res)
-                            .onTapGesture { editingReservation = res }
-                            .contextMenu {
-                                Button("Edit") { editingReservation = res }
-                                if res.startAt != nil {
-                                    Button("Add to Calendar", systemImage: "calendar.badge.plus") {
-                                        Task { await addToCalendar(res) }
-                                    }
-                                }
-                                Button("Delete", role: .destructive) {
-                                    Task { await detail.deleteReservation(res) }
-                                }
-                            }
-                    }
+                let shots = screenshotCounts
+                ForEach(BookingGrouping.groups(detail.reservations)) { group in
+                    BookingCard(group: group, screenshotCounts: shots, actions: bookingActions)
                 }
             }
         }
+        // One dialog for every delete from a card's menu (the detail sheet has its own).
+        .confirmDelete(item: $deletingReservation,
+                       title: { "Delete \($0.title.nilIfBlank ?? $0.type.label)?" },
+                       message: { _ in "It is removed from this plan, along with its check-in and check-out on the itinerary. This can't be undone." }) { res in
+            Task { await detail.deleteReservation(res) }
+        }
+    }
+
+    @ViewBuilder private var addBookingItems: some View {
+        Button("Paste confirmation…", systemImage: "doc.on.clipboard") {
+            showPasteReservation = true
+        }
+        Divider()
+        ForEach(current.kind.bookingTypes, id: \.self) { type in
+            Button(type.label, systemImage: type.systemImage) {
+                editingReservation = Reservation(familyID: current.familyID,
+                                                 tripID: current.id, type: type)
+            }
+        }
+    }
+
+    /// Image documents attached to each booking (the "N screenshots" chip).
+    private var screenshotCounts: [UUID: Int] {
+        var counts: [UUID: Int] = [:]
+        for doc in detail.documents where doc.isImage {
+            if let id = doc.reservationID { counts[id, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    private var bookingActions: BookingActions {
+        BookingActions(
+            open: { viewingReservation = $0 },
+            edit: { editingReservation = $0 },
+            addToCalendar: { res in Task { await addToCalendar(res) } },
+            copyConfirmation: { UIPasteboard.general.string = $0 },
+            directions: { openURL($0) },
+            delete: { deletingReservation = $0 })
     }
 
     // MARK: Itinerary
@@ -901,46 +948,6 @@ struct TripColumnsLayout: Layout {
             subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: column)
             y += subview.sizeThatFits(column).height + spacing
         }
-    }
-}
-
-// MARK: - Cards
-
-private struct ReservationCard: View {
-    let reservation: Reservation
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: reservation.type.systemImage)
-                .font(.title3).foregroundStyle(Theme.Colors.brand)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(reservation.title).font(.headline)
-                if let when = whenText { Text(when).font(.caption).foregroundStyle(.secondary) }
-                if let conf = reservation.confirmationNumber?.nilIfBlank {
-                    Text("Conf: \(conf)").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if let cost = TripFormat.money(reservation.costDollars) {
-                Text(cost).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding().background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var whenText: String? {
-        guard let start = reservation.startAt else { return nil }
-        let s = start.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        if let end = reservation.endAt {
-            // Include the end date when check-out is on a different day (a
-            // multi-night stay), otherwise just the time.
-            let e = Calendar.current.isDate(start, inSameDayAs: end)
-                ? end.formatted(.dateTime.hour().minute())
-                : end.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-            return "\(s) → \(e)"
-        }
-        return s
     }
 }
 

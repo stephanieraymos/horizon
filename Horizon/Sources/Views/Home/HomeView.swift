@@ -23,6 +23,18 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var filter: HomeAgendaFilter = .all
     @State private var editingDate: DateNight?
+    /// H2 read views: a booking or a date opened from a row. Edit hands off to the editor once
+    /// the read sheet has closed (`pendingEdit*`, opened from its `onDismiss`).
+    @State private var viewingBooking: HomeBookingContext?
+    @State private var editingBooking: HomeBookingContext?
+    @State private var pendingBookingEdit: HomeBookingContext?
+    @State private var viewingDate: DateNight?
+    @State private var pendingDateEdit: DateNight?
+    /// One store per plan Home has touched (bookings' edit/delete, ticked to-dos).
+    @State private var tripStores = HomeTripStores()
+    @State private var ticking: Set<UUID> = []
+    /// A booking or to-do changed from Home: reload the dashboard when its sheet closes.
+    @State private var dashboardDirty = false
     @State private var creatingDate = false
     @State private var creatingCountdown = false
     @State private var newPlanKind: PlanKind?
@@ -124,6 +136,26 @@ struct HomeView: View {
         }
         // Editors open above the shell so a fold keeps the draft (horizon#9).
         .foldSafeSheet(item: $editingDate, aboveShell: true) { DateNightEditView(existing: $0) }
+        .foldSafeSheet(item: $viewingDate, aboveShell: true, onDismiss: openPendingDateEdit) { date in
+            DateDetailView(date: date, onEdit: {
+                pendingDateEdit = date
+                viewingDate = nil
+            })
+        }
+        .foldSafeSheet(item: $viewingBooking, aboveShell: true, onDismiss: openPendingBookingEdit) { ctx in
+            HomeBookingSheet(
+                context: ctx, store: tripStores.store(for: ctx.trip.id, member: family.currentMember),
+                onEdit: {
+                    pendingBookingEdit = ctx
+                    viewingBooking = nil
+                },
+                onDeleted: { dashboardDirty = true },
+                onOpenTrip: { openTrip.wrappedValue = ctx.trip })
+        }
+        .foldSafeSheet(item: $editingBooking, aboveShell: true) { ctx in
+            ReservationEditView(reservation: ctx.reservation)
+                .environment(tripStores.store(for: ctx.trip.id, member: family.currentMember))
+        }
         .foldSafeSheet(isPresented: $creatingDate, aboveShell: true) { DateNightEditView(existing: nil) }
         .editorAboveShell($creatingCountdown) { .event(existing: nil) }
         .editorAboveShell($newPlanKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
@@ -133,15 +165,30 @@ struct HomeView: View {
             await events.refreshIfStale()
             await family.refreshIfStale()
             await tripMode.refreshIfStale()
+            syncDoNextScope()
             await dashboard.loadIfStale()
             await syncNotificationsIfNeeded()
         }
         .refreshable { await reload() }
+        // A booking edited or deleted from here changed the rows the agenda reads.
+        .onChange(of: continuity.editorDismissals) { _, _ in
+            guard dashboardDirty else { return }
+            dashboardDirty = false
+            Task { await dashboard.load() }
+        }
     }
 
     private func reload() async {
         await trips.load(joining: false); await dates.load(); await events.load(joining: false)
-        await tripMode.load(joining: false); await dashboard.load()
+        await tripMode.load(joining: false)
+        syncDoNextScope()
+        await dashboard.load()
+    }
+
+    /// Tells the dashboard which plans' to-dos to read (the upcoming ones).
+    private func syncDoNextScope() {
+        dashboard.setTodoScope(HomeDoNext.scopeTripIDs(
+            trips: trips.trips, todayOrd: CountdownWording.ordinal(of: Date())))
     }
 
     // MARK: Content
@@ -184,14 +231,43 @@ struct HomeView: View {
     private func left(_ model: HomeAgendaModel) -> some View {
         if let hero = model.hero {
             HomeHero(trip: hero, tripModeAway: tripModeAway) { openTrip.wrappedValue = hero }
+            if tripModeAway?.tripID == hero.id.uuidString {
+                HomeTripModeSection(
+                    trip: hero,
+                    today: HomeTodayBookings.select(dashboard.upcomingReservations, tripID: hero.id,
+                                                    todayOrd: model.todayOrdinal),
+                    openBooking: { openBooking($0, in: hero) })
+            }
         }
-        if let before = model.beforeThat { HomeBeforeThat(item: before, open: open) }
+        if let before = model.beforeThat { HomeBeforeThat(item: before, open: open, openPlan: openPlan) }
+        doNextSection(model)
+    }
+
+    @ViewBuilder
+    private func doNextSection(_ model: HomeAgendaModel) -> some View {
+        let doNext = HomeDoNext.build(todos: dashboard.openTodos, trips: trips.trips, todayOrd: model.todayOrdinal)
+        if !doNext.items.isEmpty {
+            HomeDoNextCard(doNext: doNext, ticking: ticking, tick: tick,
+                           openPlan: { id in
+                               if let t = trips.trips.first(where: { $0.id == id }) { openTrip.wrappedValue = t }
+                           })
+        } else if dashboard.todosFailed && !dashboard.hasLoadedTodos {
+            HStack(spacing: Theme.Spacing.s) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("Couldn't load your to-dos.").font(.subheadline)
+                Spacer(minLength: 0)
+                Button("Try again") { Task { await dashboard.load() } }
+                    .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+            }
+            .padding(Theme.Spacing.m)
+            .horizonCard()
+        }
     }
 
     @ViewBuilder
     private func right(_ model: HomeAgendaModel) -> some View {
         if !model.items.isEmpty {
-            HomeAgenda(model: model, filter: $filter, open: open,
+            HomeAgenda(model: model, filter: $filter, open: open, openPlan: openPlan,
                        showAllCountdowns: { continuity.showsAllCountdowns(in: .home).wrappedValue = true })
         }
         lookingBack(model)
@@ -201,13 +277,61 @@ struct HomeView: View {
         LookingBack(data: model.lookingBack, todayOrdinal: model.todayOrdinal) { openTrip.wrappedValue = $0 }
     }
 
-    /// Every row opens something: a plan (for a plan or a booking), a countdown or
-    /// birthday detail, or the date's editor.
+    /// Every row opens something: a plan, a booking's read view, a date's read view, or a
+    /// countdown or birthday detail. Edit lives inside the read views.
     private func open(_ item: HomeAgendaItem) {
         switch item.target {
-        case .trip(let trip):       openTrip.wrappedValue = trip
-        case .countdown(let route): openCountdown.wrappedValue = route
-        case .date(let date):       editingDate = date
+        case .trip(let trip):            openTrip.wrappedValue = trip
+        case .booking(let res, let trip): openBooking(res, in: trip)
+        case .countdown(let route):      openCountdown.wrappedValue = route
+        case .date(let date):            viewingDate = date
+        }
+    }
+
+    /// A booking row's second destination, from its context menu.
+    private func openPlan(_ item: HomeAgendaItem) {
+        switch item.target {
+        case .booking(_, let trip), .trip(let trip): openTrip.wrappedValue = trip
+        default: break
+        }
+    }
+
+    private func openBooking(_ reservation: Reservation, in trip: Trip) {
+        viewingBooking = HomeBookingContext(reservation: reservation, trip: trip)
+    }
+
+    /// Ticks an open to-do through the plan's own store (`toggleTodo`: optimistic, put back and
+    /// reported on a failed write), then mirrors the result into the dashboard rows.
+    private func tick(_ item: HomeDoNextItem) {
+        guard !ticking.contains(item.id) else { return }
+        ticking.insert(item.id)
+        let todo = item.todo
+        let store = tripStores.store(for: item.tripID, member: family.currentMember)
+        Task {
+            // toggleTodo acts on the store's own copy of the row; seed it when the plan is not loaded.
+            if !store.todos.contains(where: { $0.id == todo.id }) { store.todos.append(todo) }
+            dashboard.noteTodo(todo, done: true)
+            await store.toggleTodo(todo)
+            if store.todos.first(where: { $0.id == todo.id })?.done != true {
+                dashboard.noteTodo(todo, done: false)   // the write failed and was put back
+            }
+            ticking.remove(item.id)
+        }
+    }
+
+    /// After a read sheet closes: open the editor it handed off to, and refresh what changed.
+    private func openPendingBookingEdit() {
+        if let ctx = pendingBookingEdit {
+            pendingBookingEdit = nil
+            dashboardDirty = true
+            editingBooking = ctx
+        }
+    }
+
+    private func openPendingDateEdit() {
+        if let d = pendingDateEdit {
+            pendingDateEdit = nil
+            editingDate = d
         }
     }
 

@@ -22,10 +22,11 @@ enum HomeAgendaFilter: String, CaseIterable, Identifiable {
 struct HomeAgendaItem: Identifiable, Equatable {
     enum Kind: Equatable { case plan, reservation, date, countdown }
 
-    /// What a tap opens. A reservation opens its plan; a date opens its editor; a countdown or
-    /// a People birthday opens its detail; a plan opens the plan.
+    /// What a tap opens. A reservation opens its booking detail (H2); a date opens its read view;
+    /// a countdown or a People birthday opens its detail; a plan opens the plan.
     enum Target: Equatable {
         case trip(Trip)
+        case booking(Reservation, Trip)
         case countdown(CountdownRoute)
         case date(DateNight)
     }
@@ -169,7 +170,7 @@ struct HomeAgendaModel {
                 title: r.title.isEmpty ? r.type.label : r.title, detail: trip.name,
                 whenText: start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()),
                 symbol: r.type.systemImage, dataKind: .booking, daysAway: away, moment: start,
-                wording: CountdownWording.describe(daysAway: away, daysLeft: nil), target: .trip(trip)))
+                wording: CountdownWording.describe(daysAway: away, daysLeft: nil), target: .booking(r, trip)))
         }
 
         for d in input.dates where !d.ideaOnly {

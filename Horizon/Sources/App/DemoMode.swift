@@ -226,8 +226,21 @@ enum DemoMode {
             rows.append(Reservation(familyID: t.familyID, tripID: t.id, type: .activity, title: "Kayak rental",
                                     startAt: at(0, hour: 23)))
         }
-        if state == .empty { rows = [] }
-        dashboard.replaceForDemo(rows)
+        // Open to-dos for Home's "Do next": one overdue, one soon, one without a due date.
+        var todos: [TripTodo] = []
+        if let t = trip("Maui") {
+            todos.append(TripTodo(tripID: t.id, familyID: t.familyID, title: "Book the luau",
+                                  dueDate: cal.date(byAdding: .day, value: -1, to: today), sort: 0))
+            todos.append(TripTodo(tripID: t.id, familyID: t.familyID, title: "Renew passports",
+                                  dueDate: cal.date(byAdding: .day, value: 4, to: today), sort: 1))
+            todos.append(TripTodo(tripID: t.id, familyID: t.familyID, title: "Arrange the pet sitter", sort: 2))
+        }
+        if let t = trip("Tahoe weekend") {
+            todos.append(TripTodo(tripID: t.id, familyID: t.familyID, title: "Pack the kayak gear",
+                                  dueDate: cal.date(byAdding: .day, value: 1, to: today), sort: 0))
+        }
+        if state == .empty { rows = []; todos = [] }
+        dashboard.replaceForDemo(rows, todos: todos)
     }
 
     /// Date nights for the Dates tab: an upcoming one with a photo and who's going, an idea, a memory.

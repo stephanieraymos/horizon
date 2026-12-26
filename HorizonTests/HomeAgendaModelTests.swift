@@ -61,7 +61,7 @@ final class HomeAgendaModelTests: XCTestCase {
                       dates: [date("Movie", at: day(4, hour: 19))])
         for item in m.items {
             switch item.target {
-            case .trip, .countdown, .date: break
+            case .trip, .booking, .countdown, .date: break
             }
         }
         XCTAssertEqual(m.items.count, 4)

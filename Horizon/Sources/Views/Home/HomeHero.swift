@@ -41,6 +41,7 @@ struct HomeHero: View {
                     bigCount
                     facts
                     if let names = trip.travelers, !names.isEmpty { going(names) }
+                    HomeHeroWeather(trip: trip, destinationName: destination)
                 }
                 .padding(Theme.Spacing.m)
                 .frame(maxWidth: .infinity, alignment: .leading)

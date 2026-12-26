@@ -6,6 +6,8 @@ import AppShellKit
 struct HomeAgendaRow: View {
     let item: HomeAgendaItem
     let open: (HomeAgendaItem) -> Void
+    /// A booking row's second destination (its plan), offered in the context menu only.
+    var openPlan: ((HomeAgendaItem) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -32,6 +34,9 @@ struct HomeAgendaRow: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button { open(item) } label: { Label(openLabel, systemImage: "arrow.up.right") }
+            if item.kind == .reservation, let openPlan {
+                Button { openPlan(item) } label: { Label("Open plan", systemImage: "airplane") }
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint(openLabel)
@@ -48,7 +53,8 @@ struct HomeAgendaRow: View {
 
     private var openLabel: String {
         switch item.kind {
-        case .plan, .reservation: "Open plan"
+        case .plan:               "Open plan"
+        case .reservation:        "Open booking"
         case .date:               "Open date"
         case .countdown:          "Open countdown"
         }
@@ -59,11 +65,12 @@ struct HomeAgendaRow: View {
 struct HomeAgendaCard: View {
     let items: [HomeAgendaItem]
     let open: (HomeAgendaItem) -> Void
+    var openPlan: ((HomeAgendaItem) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(items) { item in
-                HomeAgendaRow(item: item, open: open)
+                HomeAgendaRow(item: item, open: open, openPlan: openPlan)
                 if item.id != items.last?.id { Divider() }
             }
         }
@@ -78,12 +85,13 @@ struct HomeAgendaCard: View {
 struct HomeBeforeThat: View {
     let item: HomeAgendaItem
     let open: (HomeAgendaItem) -> Void
+    var openPlan: ((HomeAgendaItem) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             Text("Before that").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .textCase(.uppercase).accessibilityAddTraits(.isHeader)
-            HomeAgendaCard(items: [item], open: open)
+            HomeAgendaCard(items: [item], open: open, openPlan: openPlan)
         }
     }
 }
@@ -93,6 +101,7 @@ struct HomeAgenda: View {
     let model: HomeAgendaModel
     @Binding var filter: HomeAgendaFilter
     let open: (HomeAgendaItem) -> Void
+    var openPlan: ((HomeAgendaItem) -> Void)? = nil
     let showAllCountdowns: () -> Void
 
     @AppStorage("events.showBirthdays") private var showBirthdays = true
@@ -116,7 +125,7 @@ struct HomeAgenda: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(section.title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         .textCase(.uppercase).accessibilityAddTraits(.isHeader)
-                    HomeAgendaCard(items: section.items, open: open)
+                    HomeAgendaCard(items: section.items, open: open, openPlan: openPlan)
                 }
             }
             Button(action: showAllCountdowns) {

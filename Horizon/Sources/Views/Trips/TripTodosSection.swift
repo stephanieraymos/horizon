@@ -1,6 +1,7 @@
 import SwiftUI
+import AppShellKit
 
-/// Pre-trip checklist — tasks with optional due dates (book rental, renew
+/// Pre-trip to-dos — tasks with optional due dates (book rental, renew
 /// passport, arrange pet sitter), separate from the packing list.
 struct TripTodosSection: View {
     let store: TripDetailStore
@@ -10,7 +11,8 @@ struct TripTodosSection: View {
 
     @State private var showAdd = false
     @State private var editing: TripTodo?
-    // Per-trip so collapsing one trip's checklist doesn't collapse them all.
+    @State private var deleting: TripTodo?
+    // Per-trip so collapsing one trip's to-dos doesn't collapse them all.
     @AppStorage private var collapsed: Bool
 
     init(store: TripDetailStore, familyID: UUID, kind: PlanKind = .trip) {
@@ -22,69 +24,58 @@ struct TripTodosSection: View {
 
     private var remaining: Int { store.todos.filter { !$0.done }.count }
 
-    /// Undone items first, each block sorted by due date ascending (undated last);
-    /// checked items sink to the bottom.
-    private var sortedTodos: [TripTodo] {
-        store.todos.sorted { a, b in
-            if a.done != b.done { return !a.done }
-            let da = a.dueDate ?? .distantFuture
-            let db = b.dueDate ?? .distantFuture
-            if da != db { return da < db }
-            return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
-        }
+    private var meta: String? {
+        if store.todos.isEmpty { return nil }
+        return remaining == 0 ? "All done" : "\(remaining) left"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack(spacing: Theme.Spacing.s) {
+                SectionHeader(kind: .todo, title: "To-dos", meta: meta, add: { showAdd = true })
                 Button { withAnimation(.snappy) { collapsed.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Text("Checklist").font(.title3.bold())
-                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    }
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if !store.todos.isEmpty {
-                    Text("\(remaining) left")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                }
-                Spacer()
-                Button { showAdd = true } label: {
-                    Image(systemName: "plus.circle.fill").font(.title3)
-                }
-                .accessibilityLabel("Add to-do")
-                .tint(Theme.Colors.brand)
+                .accessibilityLabel(collapsed ? "Show to-dos" : "Hide to-dos")
             }
 
             if !collapsed {
                 if store.todos.isEmpty {
                     Text(kind.isTravel
-                         ? "Add pre-trip to-dos — book the rental, renew passports, arrange a sitter."
-                         : "Add to-dos — book the venue, order the cake, send the invites.")
+                         ? "Add pre-trip to-dos: book the rental, renew passports, arrange a sitter."
+                         : "Add to-dos: book the venue, order the cake, send the invites.")
                         .font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding().background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                 } else {
-                    ForEach(sortedTodos) { todo in
-                        TodoRow(todo: todo,
-                                onToggle: { Task { await store.toggleTodo(todo) } },
-                                onEdit: { editing = todo })
-                            .contextMenu {
-                                Button("Edit") { editing = todo }
-                                Button("Delete", role: .destructive) { Task { await store.deleteTodo(todo) } }
-                            }
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(TodoModel.sorted(store.todos)) { todo in
+                            TodoRow(todo: todo,
+                                    onToggle: { Task { await store.toggleTodo(todo) } },
+                                    onEdit: { editing = todo })
+                                .contextMenu {
+                                    Button("Edit", systemImage: "pencil") { editing = todo }
+                                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = todo }
+                                }
+                        }
                     }
                 }
             }
         }
+        .padding(Theme.Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
         .foldSafeSheet(isPresented: $showAdd) {
             TodoAddView(store: store, familyID: familyID, existing: nil)
         }
         .foldSafeSheet(item: $editing) { todo in
             TodoAddView(store: store, familyID: familyID, existing: todo)
+        }
+        .confirmDelete(item: $deleting, title: { "Delete \"\($0.title)\"?" }) { todo in
+            Task { await store.deleteTodo(todo) }
         }
     }
 }
@@ -95,47 +86,38 @@ private struct TodoRow: View {
     let onEdit: () -> Void
     @Environment(FamilyStore.self) private var family
 
-    private var overdue: Bool {
-        guard let due = todo.dueDate, !todo.done else { return false }
-        return Calendar.current.startOfDay(for: due) < Calendar.current.startOfDay(for: Date())
-    }
+    private var overdue: Bool { TodoModel.isOverdue(due: todo.dueDate, done: todo.done) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: onToggle) {
-                Image(systemName: todo.done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(todo.done ? Theme.Colors.brand : .secondary)
-            }
-            .buttonStyle(.plain)
-
+        HStack(spacing: Theme.Spacing.xs) {
+            KindCheckbox(kind: .todo, isOn: todo.done, label: todo.title,
+                         onValue: "Done", offValue: "Not done", action: onToggle)
             Button(action: onEdit) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(todo.title)
                             .strikethrough(todo.done)
-                            .foregroundStyle(todo.done ? .secondary : .primary)
+                            .foregroundStyle(todo.done ? .secondary : FamilyPalette.ink)
                         if let due = todo.dueDate {
-                            Text(due, format: .dateTime.month(.abbreviated).day().year())
-                                .font(.caption)
-                                .foregroundStyle(overdue ? .red : .secondary)
+                            Label {
+                                Text((overdue ? "Overdue, " : "Due ") + due.formatted(.dateTime.month(.abbreviated).day().year()))
+                            } icon: {
+                                Image(systemName: overdue ? "exclamationmark.circle.fill" : "calendar")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(overdue ? Color.red : DataKind.todo.color)
                         }
                         if let by = todo.createdBy, let name = family.memberName(userID: by) {
                             Text("Added by \(name)").font(.caption2).foregroundStyle(.tertiary)
                         }
                     }
-                    Spacer()
-                    if overdue {
-                        Text("Overdue").font(.caption2.weight(.semibold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.red.opacity(0.12), in: Capsule())
-                    }
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .padding(.vertical, 3)
     }
 }
 
@@ -178,7 +160,6 @@ private struct TodoAddView: View {
                         ProgressView()
                     } else {
                         Button(existing == nil ? "Add" : "Save") {
-                            isSaving = true
                             // Preserve done/sort/createdBy when editing; upsert by id.
                             let todo = TripTodo(id: existing?.id ?? UUID(),
                                                 tripID: store.tripID, familyID: familyID,
@@ -187,7 +168,12 @@ private struct TodoAddView: View {
                                                 dueDate: hasDue ? due : nil,
                                                 sort: existing?.sort ?? store.todos.count,
                                                 createdBy: existing?.createdBy ?? family.currentMember?.userID)
-                            Task { if await store.saveTodo(todo) { dismiss() } }
+                            // A failed save brings Save back (T-89); success dismisses.
+                            Task {
+                                if await SaveFlow.run(setSaving: { isSaving = $0 }, { await store.saveTodo(todo) }) {
+                                    dismiss()
+                                }
+                            }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

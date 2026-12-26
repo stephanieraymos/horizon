@@ -50,6 +50,8 @@ struct TripMoneyView: View {
     @State private var sheet: ActiveSheet?
     @State private var dropTargetTitle: String?
     @State private var showConverter = false
+    /// The item a delete is waiting on; every delete here asks first.
+    @State private var deleting: Expense?
     @State private var query = ""
     // Actual-price prompt: set when checking off a to-buy item that has no price.
     @State private var pricingItem: Expense?
@@ -291,7 +293,7 @@ struct TripMoneyView: View {
                                             Button("Move to shopping", systemImage: "cart") { moveToShopping(item) }
                                         }
                                         Button("Delete", systemImage: "trash", role: .destructive) {
-                                            Task { await store.deleteExpense(item) }
+                                            deleting = item
                                         }
                                         }
                                     }
@@ -308,7 +310,7 @@ struct TripMoneyView: View {
                                     }
                                     .swipeActions(edge: .trailing) {
                                         if editable {
-                                            Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
+                                            Button(role: .destructive) { deleting = item } label: {
                                                 Label("Delete", systemImage: "trash")
                                             }
                                         }
@@ -372,6 +374,11 @@ struct TripMoneyView: View {
             }
         }
         .sheet(isPresented: $showConverter) { CurrencyConverterView() }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \($0.name.nilIfBlank ?? $0.category)?" },
+                       message: { _ in mode == .shopping ? "This removes it from the shopping list."
+                                                         : "This removes it from the trip's spending." },
+                       action: { item in Task { await store.deleteExpense(item) } })
         // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps the draft (horizon#9).
         .foldSafeSheet(item: $sheet) { active in
             switch active {
@@ -519,7 +526,7 @@ struct TripMoneyView: View {
                                 }
                                 .swipeActions(edge: .trailing) {
                                     if editable {
-                                        Button(role: .destructive) { Task { await store.deleteExpense(item) } } label: {
+                                        Button(role: .destructive) { deleting = item } label: {
                                             Label("Delete", systemImage: "trash")
                                         }
                                     }

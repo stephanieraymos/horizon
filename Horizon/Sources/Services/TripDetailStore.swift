@@ -1041,6 +1041,21 @@ final class TripDetailStore {
         } catch { failed("delete the document", error) }
     }
 
+    /// Files an existing document (a screenshot) under a booking: sets its `reservation_id`.
+    /// Used by "Make this a booking" once the booking is saved. Reports its own failure.
+    @discardableResult
+    func attachDocument(_ doc: TripDocument, toReservation reservationID: UUID) async -> Bool {
+        do {
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_documents")
+                .update(["reservation_id": reservationID.uuidString.lowercased()])
+                .eq("id", value: doc.id).select("id").execute().value
+            try WrittenRows.require(rows)
+            noteWrite()
+            if let i = documents.firstIndex(where: { $0.id == doc.id }) { documents[i].reservationID = reservationID }
+            return true
+        } catch { failed("attach the screenshot to the booking", error); return false }
+    }
+
     /// Copies the reusable sub-items (packing, shopping list, itinerary) to a new
     /// trip — checks/statuses reset. Reservations & expenses are trip-specific and
     /// not copied.

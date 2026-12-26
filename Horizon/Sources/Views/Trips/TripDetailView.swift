@@ -38,6 +38,8 @@ struct TripDetailView: View {
     @State private var showCoverPicker = false
     /// The selected tab where there is no `ShellContinuity` (the deep-link sheet).
     @State private var localTab: TripPageTab = .overview
+    /// The screenshot "Make this a booking" is filing under the booking being created.
+    @State private var pendingAttachDoc: TripDocument?
     @State private var showMemories = false
     @State private var showMoodBoard = false
     @State private var coverError: String?
@@ -220,20 +222,23 @@ struct TripDetailView: View {
                 notesSection
                 photosSection
             }
-            VStack(spacing: 20) {
-                // Travel Documents are trip-only — passports/boarding passes.
-                if current.kind.isTravel {
-                    TripDocumentsSection(store: detail, familyID: current.familyID)
-                }
-                TripLinksSection(store: detail, kind: current.kind)
-            }
+            // One section, two groups; the documents group is trip-only (passports, boarding passes).
+            TripDocumentsSection(store: detail, familyID: current.familyID, kind: current.kind,
+                                 onMakeBooking: { makeBooking(from: $0) })
         }
+    }
+
+    /// "Make this a booking": the booking editor opens blank (type Other); saving it files the
+    /// screenshot under the new booking through `attachDocument`.
+    private func makeBooking(from doc: TripDocument) {
+        pendingAttachDoc = doc
+        editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
     }
 
     /// Memories and Mood Board (also in the More menu).
     private var photosSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Photos").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .photo, title: "Photos")
             FlowLayout(spacing: 10) {
                 Button { showMemories = true } label: {
                     Label("Memories", systemImage: "photo.on.rectangle.angled")
@@ -246,6 +251,9 @@ struct TripDetailView: View {
             }
             .buttonStyle(.bordered)
             .tint(DataKind.photo.color)
+            .padding(Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -417,8 +425,9 @@ struct TripDetailView: View {
         .foldSafeSheet(isPresented: $showCapture, aboveShell: editsAboveShell) {
             QuickCaptureView(store: detail, trip: current, familyID: current.familyID)
         }
-        .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell) { res in
-            ReservationEditView(reservation: res).environment(detail)
+        .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell,
+                       onDismiss: { pendingAttachDoc = nil }) { res in
+            ReservationEditView(reservation: res, attachingDocument: pendingAttachDoc).environment(detail)
         }
         .foldSafeSheet(item: $viewingReservation, aboveShell: editsAboveShell,
                        onDismiss: openPendingEdit) { res in
@@ -675,19 +684,23 @@ startTime: current.startTime,
     }
 
     private var notesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Notes").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .note, title: "Notes")
             NavigationLink { TripNotesEditorView(trip: current) } label: {
-                HStack {
-                    Image(systemName: "note.text").foregroundStyle(Theme.Colors.brand)
+                HStack(spacing: Theme.Spacing.s) {
                     Text(notesPreview ?? (current.kind.isTravel ? "Add trip notes" : "Add notes"))
-                        .foregroundStyle(notesPreview == nil ? .secondary : .primary)
-                        .lineLimit(2)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(notesPreview == nil ? Color.secondary : FamilyPalette.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                    Spacer(minLength: Theme.Spacing.s)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                .padding()
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                .padding(Theme.Spacing.m)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .horizonCard()
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }

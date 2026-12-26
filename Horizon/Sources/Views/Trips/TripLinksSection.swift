@@ -1,13 +1,16 @@
+import AppShellKit
 import SwiftUI
 
-/// Links attached to an event/trip (venue page, registry, menu, tickets…),
-/// stored in the shared `tm_links` table with `type = ["event"]`.
+/// The links group inside "Documents and links" (redesign T6): links attached to an event/trip
+/// (venue page, registry, menu, tickets…), stored in the shared `tm_links` table with
+/// `type = ["event"]`. No card of its own: `TripDocumentsSection` supplies the surface.
 struct TripLinksSection: View {
     let store: TripDetailStore
     var kind: PlanKind = .trip
 
     @Environment(\.openURL) private var openURL
     @State private var showAdd = false
+    @State private var deleting: EventLink?
     @AppStorage private var collapsed: Bool
 
     init(store: TripDetailStore, kind: PlanKind = .trip) {
@@ -17,28 +20,31 @@ struct TripLinksSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             HStack {
                 Button { withAnimation(.snappy) { collapsed.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Text("Links").font(.title3.bold())
+                        Text("Links").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                if !store.links.isEmpty {
-                    Text("\(store.links.count)")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(Color(.tertiarySystemFill), in: Capsule())
-                }
+                .accessibilityLabel("Links")
+                .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+                if !store.links.isEmpty { KindChip(.doc, "\(store.links.count)") }
                 Spacer()
                 Button { showAdd = true } label: {
-                    Image(systemName: "plus.circle.fill").font(.title3)
+                    Label("Add link", systemImage: "plus").labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
+                .tint(DataKind.doc.color)
                 .accessibilityLabel("Add link")
-                .tint(Theme.Colors.brand)
             }
 
             if !collapsed {
@@ -46,29 +52,28 @@ struct TripLinksSection: View {
                     Text("Add links — the venue page, registry, menu, tickets, or directions.")
                         .font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding().background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                 } else {
                     ForEach(store.links) { link in
                         Button { if let u = link.openURL { openURL(u) } } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "link")
-                                    .foregroundStyle(Theme.Colors.brand).frame(width: 20)
+                            HStack(spacing: Theme.Spacing.s + 2) {
+                                KindIconTile(.doc, symbol: "link", size: 32)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(link.displayTitle).font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary).lineLimit(1)
+                                        .foregroundStyle(FamilyPalette.ink).lineLimit(1)
                                     if let host = link.openURL?.host {
-                                        Text(host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(host).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                 }
                                 Spacer()
-                                Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)
+                                Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
                             }
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.vertical, 3)
                         .contextMenu {
-                            Button("Delete", role: .destructive) { Task { await store.deleteLink(link) } }
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = link }
                         }
                     }
                 }
@@ -77,6 +82,9 @@ struct TripLinksSection: View {
         .foldSafeSheet(isPresented: $showAdd) {
             AddLinkView(store: store)
         }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \($0.displayTitle)?" },
+                       action: { link in Task { await store.deleteLink(link) } })
     }
 }
 

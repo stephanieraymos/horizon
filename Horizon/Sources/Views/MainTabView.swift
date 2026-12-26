@@ -171,6 +171,17 @@ final class ShellContinuity {
     /// and a split detail at regular width, so a fold rebuilds it either way;
     /// it restores from here and clears it on Save or Cancel.
     var noteDraft: NoteDraft?
+    /// The trip-page tab each plan was last on (redesign T1), so a fold, a sidebar remount or a
+    /// tab switch lands back on it. Only the selection; cleared on an account change.
+    private(set) var tripTabs: [UUID: TripPageTab] = [:]
+
+    func tripTab(for tripID: UUID) -> TripPageTab {
+        TripPageTab.initial(remembered: tripTabs[tripID])
+    }
+
+    func setTripTab(_ tab: TripPageTab, for tripID: UUID) {
+        if tripTabs[tripID] != tab { tripTabs[tripID] = tab }
+    }
 
     /// The editor the root sheet is showing or still animating away. Set on
     /// present, cleared only when the sheet reports it has gone (`editorDidDismiss`):
@@ -268,6 +279,7 @@ final class ShellContinuity {
         noteDraft = nil
         pushes = [:]
         nestedPushes = [:]
+        tripTabs = [:]
         lastDismissedTripID = nil
     }
 

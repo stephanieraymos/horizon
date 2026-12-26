@@ -26,6 +26,12 @@ final class TripDetailStore {
     var tripPlaces: [TripPlace] = []
     var links: [EventLink] = []
     var isLoading = false
+    /// True once a load has published its core rows (reservations and itinerary). The trip page
+    /// shows a skeleton until then: unknown is not empty.
+    private(set) var hasLoaded = false
+    /// The first load(s) could not read the core rows and nothing has ever published. Cleared by
+    /// the next load; a later failure after a good load keeps the rows and never sets this.
+    private(set) var loadFailed = false
     var errorMessage: String?
     /// Non-blocking note shown on the packing list when new items could not get
     /// their Orbit task because the family Packing list is missing or ambiguous.
@@ -120,6 +126,7 @@ final class TripDetailStore {
         let task = Task { [weak self] in
             guard let self else { return }
             isLoading = true
+            if !hasLoaded { loadFailed = false }
             var published = false
             // A local write that lands while a fetch is on the wire means its rows
             // may predate the write: publishing them would undo what the write put
@@ -134,6 +141,12 @@ final class TripDetailStore {
                 guard generation == loadGeneration else { return }
                 if writesAtStart == writeCount {
                     apply(snapshot)
+                    if snapshot.reservations != nil, snapshot.itinerary != nil {
+                        hasLoaded = true
+                        loadFailed = false
+                    } else if !hasLoaded {
+                        loadFailed = true
+                    }
                     published = true
                     break
                 }

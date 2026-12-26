@@ -11,6 +11,7 @@ struct TripDetailView: View {
     @Environment(TripModeStore.self) private var tripMode
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Absent when hosted outside `MainTabView` (RootView's deep-link sheet).
     @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
     /// True only where this view survives a fold (Plans' list push and detail
@@ -27,6 +28,10 @@ struct TripDetailView: View {
     @State private var pendingReview: Reservation?
     @State private var editingActivity: ItineraryEditContext?
     @State private var coverItem: PhotosPickerItem?
+    /// "Add cover" (no cover yet) raises this; the picker is `.photosPicker(isPresented:)`.
+    @State private var showCoverPicker = false
+    /// The selected tab where there is no `ShellContinuity` (the deep-link sheet).
+    @State private var localTab: TripPageTab = .overview
     @State private var showMemories = false
     @State private var showMoodBoard = false
     @State private var coverError: String?
@@ -55,10 +60,172 @@ struct TripDetailView: View {
     /// Always render the freshest copy from the store (after an edit).
     private var current: Trip { trips.trips.first { $0.id == trip.id } ?? trip }
 
+    // MARK: Tabs (redesign T1)
+
+    /// The remembered tab for this plan (`ShellContinuity`, so it survives a fold, a sidebar
+    /// remount and a tab switch); a local copy where the page is hosted outside `MainTabView`.
+    private var selectedTab: TripPageTab {
+        continuity?.tripTab(for: trip.id) ?? localTab
+    }
+
+    private func select(_ tab: TripPageTab) {
+        if let continuity { continuity.setTripTab(tab, for: trip.id) } else { localTab = tab }
+    }
+
+    private var tabRail: some View {
+        TripTabRail(tabs: TripPageTab.tabs(for: current.kind), selected: selectedTab, select: select)
+    }
+
+    private var pageHeader: some View {
+        TripHeader(trip: current, destination: destinationName,
+                   avatarURL: { name in family.members.first { $0.name == name }?.avatarURL },
+                   coverItem: $coverItem, showCoverPicker: $showCoverPicker, bannerAspect: $bannerAspect,
+                   onReframe: { showCoverCrop = true },
+                   onAddDates: { openEditor() },
+                   onEditStartTime: { editingStartTime = true },
+                   onShowPeople: { select(.overview) })
+    }
+
+    /// Unknown is not empty: until the per-trip fetch has published its core rows the tabs that
+    /// read it show a skeleton, and a failed first load shows a failed card with Try again.
+    private var pageState: LoadState {
+        #if DEBUG
+        switch DemoMode.state {
+        case .loading?: return .loading
+        case .failed?: return .failed("Couldn't load this plan.")
+        default: break
+        }
+        #endif
+        if detail.hasLoaded { return .loaded }
+        if detail.loadFailed { return .failed("Couldn't load this plan. Check your connection and try again.") }
+        return .loading
+    }
+
+    /// Two columns inside a tab need a regular-width pane and a text size below the accessibility sizes.
+    private var wantsColumns: Bool {
+        horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    @ViewBuilder private func tabBody(_ tab: TripPageTab) -> some View {
+        if tab.needsDetail {
+            let state = pageState
+            switch state {
+            case .loaded, .empty:
+                tabContent(tab)
+            case .loading:
+                SkeletonCards().padding(.horizontal, -Theme.Spacing.m)
+            case .failed:
+                LoadStateView(state: state, retry: { Task { await detail.load(joining: false) } },
+                              empty: { EmptyView() }) { EmptyView() }
+            }
+        } else {
+            tabContent(tab)
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ tab: TripPageTab) -> some View {
+        switch tab {
+        case .overview:  overviewTab
+        case .itinerary: itineraryTab
+        case .pack:      packTab
+        case .money:     TripMoneySection(store: detail, trip: current, familyID: current.familyID)
+        case .files:     filesTab
+        }
+    }
+
+    /// People, passport, overview rows | Trip Mode, Trip setup, weather.
+    private var overviewTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            VStack(spacing: 20) {
+                // Trips keep the quick traveler avatars; parties/gatherings get a
+                // full RSVP guest list (invited → going/maybe/declined).
+                if current.kind.isTravel {
+                    travelersStrip
+                } else {
+                    AttendeesSection(tripID: current.id, familyID: current.familyID,
+                                     peopleLabel: current.kind.peopleLabel,
+                                     travelerNames: current.travelers ?? [])
+                }
+                if !passportWarnings.isEmpty { passportCallout }
+                overview
+            }
+            VStack(spacing: 20) {
+                TripModeCard(trip: current)
+                TripSetupSection(trip: current)
+                TripWeatherSection(
+                    trip: current,
+                    destinationName: trips.destination(for: current)?.name ?? current.destination,
+                    place: weatherPlace)
+            }
+        }
+    }
+
+    /// Bookings over map and places | itinerary.
+    private var itineraryTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            reservationsSection
+            itinerarySection
+            VStack(spacing: 20) { mapAndPlaces }
+        }
+    }
+
+    /// Packing (travel only) | checklist.
+    private var packTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            // Packing is trip-only: a party/gathering doesn't pack a suitcase.
+            if current.kind.isTravel {
+                TripPackingSection(store: detail, trip: current)
+            }
+            TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
+        }
+    }
+
+    /// Notes and photos | travel documents and links.
+    private var filesTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            VStack(spacing: 20) {
+                notesSection
+                photosSection
+            }
+            VStack(spacing: 20) {
+                // Travel Documents are trip-only — passports/boarding passes.
+                if current.kind.isTravel {
+                    TripDocumentsSection(store: detail, familyID: current.familyID)
+                }
+                TripLinksSection(store: detail, kind: current.kind)
+            }
+        }
+    }
+
+    /// Memories and Mood Board (also in the More menu).
+    private var photosSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Photos").font(.title3.bold())
+            FlowLayout(spacing: 10) {
+                Button { showMemories = true } label: {
+                    Label("Memories", systemImage: "photo.on.rectangle.angled")
+                        .frame(minHeight: 32)
+                }
+                Button { showMoodBoard = true } label: {
+                    Label("Mood Board", systemImage: "square.grid.2x2")
+                        .frame(minHeight: 32)
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(DataKind.photo.color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var mapAndPlaces: some View {
+        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
+        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
+    }
+
     /// On an iPhone Duo held half-open like a laptop (tabletop), the fold is a
-    /// horizontal division band across this view: the itinerary goes on the upper
-    /// half and the map and places on the lower half, the same controls as the
-    /// scrolling layout. The decision comes only from the system's reserved
+    /// horizontal division band across this view: the tab rail and the selected tab
+    /// go on the upper half, and below it the header, then every other tab's
+    /// content, scrolling. The decision comes only from the system's reserved
     /// division region (never the hinge angle, idiom or orientation); flat, closed
     /// or anywhere else this is the ordinary scrolling page (horizon#9).
     @ViewBuilder private var foldAwareContent: some View {
@@ -81,15 +248,15 @@ struct TripDetailView: View {
         #endif
     }
 
-    /// Every section of the scrolling page stays reachable: the plan (itinerary,
-    /// then bookings) above the fold, and below it the map and places first, then
-    /// everything else in the usual order, scrolling.
+    /// Every section stays reachable: the selected tab above the fold, and below it the
+    /// header and the other four tabs' content in order.
     private func tabletopLayout(_ fold: TabletopFold) -> some View {
-        VStack(spacing: 0) {
+        let tab = selectedTab
+        return VStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: 20) {
-                    itinerarySection
-                    reservationsSection
+                VStack(spacing: 12) {
+                    tabRail
+                    tabBody(tab)
                 }
                 .padding()
             }
@@ -97,11 +264,13 @@ struct TripDetailView: View {
             Color.clear.frame(height: fold.bandHeight)
             ScrollView {
                 VStack(spacing: 20) {
-                    mapAndPlaces
-                    coverBanner
-                    header
-                    aboutSection(includesMapAndPlaces: false)
-                    detailsSection
+                    pageHeader
+                    ForEach(TripPageTab.tabs(for: current.kind).filter { $0 != tab }) { other in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(other.title).font(.title3.bold())
+                            tabBody(other)
+                        }
+                    }
                 }
                 .padding()
             }
@@ -109,86 +278,42 @@ struct TripDetailView: View {
         }
     }
 
-    @ViewBuilder private var mapAndPlaces: some View {
-        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
-        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
-    }
-
-    /// Band A: who, where, weather.
-    private func aboutSection(includesMapAndPlaces: Bool) -> some View {
-        VStack(spacing: 20) {
-            // Trips keep the quick traveler avatars; parties/gatherings get a
-            // full RSVP guest list (invited → going/maybe/declined).
-            if current.kind.isTravel {
-                travelersStrip
-            } else {
-                AttendeesSection(tripID: current.id, familyID: current.familyID,
-                                 peopleLabel: current.kind.peopleLabel,
-                                 travelerNames: current.travelers ?? [])
-            }
-            if !passportWarnings.isEmpty { passportCallout }
-            overview
-            TripModeCard(trip: current)
-            TripSetupSection(trip: current)
-            if includesMapAndPlaces { mapAndPlaces }
-            TripWeatherSection(
-                trip: current,
-                destinationName: trips.destination(for: current)?.name ?? current.destination,
-                place: weatherPlace)
-            if current.isSomeday { somedayCallout }
-        }
-    }
-
-    /// Band C: notes, todos, packing, money, documents, links.
-    private var detailsSection: some View {
-        VStack(spacing: 20) {
-            notesSection
-            TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
-            // Packing + travel Documents are trip-only — a party/gathering doesn't
-            // pack a suitcase or need passports/boarding passes.
-            if current.kind.isTravel {
-                TripPackingSection(store: detail, trip: current)
-            }
-            TripMoneySection(store: detail, trip: current, familyID: current.familyID)
-            if current.kind.isTravel {
-                TripDocumentsSection(store: detail, familyID: current.familyID)
-            }
-            TripLinksSection(store: detail, kind: current.kind)
-        }
-    }
-
+    /// One vertical ScrollView per tab (so a later tab can host a List): the header scrolls away
+    /// and the tab rail pins under the nav bar.
     private var standardLayout: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                coverBanner
-                header
-                // Three bands, in the order the trip has always read. On regular
-                // width with room for two phone-width columns, the plan (bookings
-                // + itinerary) gets its own column beside everything that
-                // describes the trip; anywhere narrower they stack A, B, C exactly
-                // as before. One set of views either way, so rotating or resizing
-                // never resets a section's state.
-                TripColumnsLayout(allowsColumns: horizontalSizeClass == .regular) {
-                    aboutSection(includesMapAndPlaces: true)
-                    VStack(spacing: 20) {
-                        reservationsSection
-                        itinerarySection
-                    }
-                    detailsSection
+        let tab = selectedTab
+        // Readable width: one column is capped at 672 so the trip reads like a
+        // document, not a phone screen pulled wide. Two columns get a wider cap,
+        // still short of edge-to-edge on a 13" landscape iPad.
+        let maxWidth = horizontalSizeClass == .regular ? TripColumnsLayout.wideMax : TripColumnsLayout.stackedMax
+        return ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                pageHeader
+                    .padding(.horizontal)
+                    .padding(.top, Theme.Spacing.s)
+                    .frame(maxWidth: maxWidth)
+                    .frame(maxWidth: .infinity)
+                Section {
+                    VStack(spacing: 0) { tabBody(tab) }
+                        .padding(.horizontal)
+                        .padding(.top, Theme.Spacing.m)
+                        .padding(.bottom, Theme.Spacing.l)
+                        .frame(maxWidth: maxWidth)
+                        .frame(maxWidth: .infinity)
+                } header: {
+                    tabRail
+                        .padding(.top, Theme.Spacing.s)
+                        .frame(maxWidth: maxWidth)
+                        .frame(maxWidth: .infinity)
+                        .background(Theme.Colors.background)
                 }
             }
-            .padding()
-            // Readable width: one column is capped at 672 so the trip reads like a
-            // document, not a phone screen pulled wide. Two columns get a wider cap,
-            // still short of edge-to-edge on a 13" landscape iPad.
-            .frame(maxWidth: horizontalSizeClass == .regular ? TripColumnsLayout.wideMax
-                                                             : TripColumnsLayout.stackedMax)
-            .frame(maxWidth: .infinity)
         }
+        .id(tab)
     }
 
     var body: some View {
-        foldAwareContent
+        coverUpload(foldAwareContent.background(Theme.Colors.background))
         .navigationTitle(current.name)
         #if !targetEnvironment(macCatalyst)
         .navigationBarTitleDisplayMode(.inline)
@@ -396,111 +521,31 @@ startTime: current.startTime,
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    // MARK: Header + overview
+    // MARK: Cover upload
 
-    // With a cover set, the photo itself is NOT a picker: Reframe and Change are
-    // two separate pills with nothing layered under either. Reframe used to float
-    // over a full-banner PhotosPicker, and taps on it fell through to the picker —
-    // "Reframe opens the photo picker" (her report, 2026-09-13). Before there's a
-    // cover, the whole banner stays one big "Add cover photo" target.
-    private var coverBanner: some View {
-        let hasCover = current.coverPhotoURL?.nilIfBlank != nil
-        return Group {
-            if hasCover {
-                AdjustableCoverImage(cover: current.coverPhotoURL,
-                                     focus: UnitPoint(x: current.coverFocusX, y: current.coverFocusY)) {
-                    Color.secondary.opacity(0.12)
-                }
-                .frame(height: 170)
-                .frame(maxWidth: .infinity)
-                // Adjust Cover previews at exactly this shape (see CoverCropView).
-                .onGeometryChange(for: CGFloat.self) { $0.size.width / max($0.size.height, 1) } action: {
-                    bannerAspect = $0
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(alignment: .bottom) {
-                    HStack {
-                        Button { showCoverCrop = true } label: {
-                            Label("Reframe", systemImage: "crop")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        PhotosPicker(selection: $coverItem, matching: .images) {
-                            Label("Change", systemImage: "camera.fill")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
+    /// The picker for "Add cover" (a flag set by the header's Button, never a picker under the
+    /// banner) and the upload of a chosen photo. Change on a cover is its own PhotosPicker.
+    private func coverUpload<V: View>(_ content: V) -> some View {
+        content
+            .photosPicker(isPresented: $showCoverPicker, selection: $coverItem, matching: .images)
+            .onChange(of: coverItem) { _, item in
+                guard let item else { return }
+                Task {
+                    guard let jpeg = await item.loadUploadJPEG() else {
+                        coverError = "Couldn't read that photo. If it's stored in iCloud, open it in Photos once, then try again."
+                        coverItem = nil; return
                     }
-                    .padding(10)
+                    let ok = await trips.setTripCover(tripID: current.id, familyID: current.familyID, imageData: jpeg)
+                    if !ok { coverError = trips.errorMessage ?? "Upload failed. Check your connection." }
+                    coverItem = nil
                 }
-            } else {
-                PhotosPicker(selection: $coverItem, matching: .images) {
-                    ZStack {
-                        LinearGradient(colors: [Theme.Colors.brand.opacity(0.35), Theme.Colors.brand.opacity(0.15)],
-                                       startPoint: .top, endPoint: .bottom)
-                        Label("Add cover photo", systemImage: "photo.badge.plus").foregroundStyle(.white)
-                    }
-                    .frame(height: 170)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                }
-                .buttonStyle(.plain)
             }
-        }
-        .onChange(of: coverItem) { _, item in
-            guard let item else { return }
-            Task {
-                guard let jpeg = await item.loadUploadJPEG() else {
-                    coverError = "Couldn't read that photo. If it's stored in iCloud, open it in Photos once, then try again."
-                    coverItem = nil; return
-                }
-                let ok = await trips.setTripCover(tripID: current.id, familyID: current.familyID, imageData: jpeg)
-                if !ok { coverError = trips.errorMessage ?? "Upload failed. Check your connection." }
-                coverItem = nil
-            }
-        }
-        .alert("Couldn't add cover", item: $coverError) { _ in
-            Button("OK", role: .cancel) { coverError = nil }
-        } message: { message in Text(message) }
+            .alert("Couldn't add cover", item: $coverError) { _ in
+                Button("OK", role: .cancel) { coverError = nil }
+            } message: { message in Text(message) }
     }
 
-    private var header: some View {
-        VStack(spacing: 8) {
-            Text(current.countdownText)
-                .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                .foregroundStyle(current.isSomeday ? .purple : Theme.Colors.brand)
-            Text(TripFormat.dateRange(current.departDate, current.returnDate))
-                .font(.headline).foregroundStyle(.secondary)
-            if let length = current.lengthLabel {
-                Text(length)
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            // A live clock to the second while the plan is still ahead, and the
-            // start time that makes it exact.
-            if let start = current.startMoment, !current.isPast,
-               (current.daysUntilDeparture ?? -1) >= 0 {
-                LiveCountdown(target: start, hasExactTime: current.startTime != nil)
-                    .padding(.top, 6)
-                Button {
-                    editingStartTime = true
-                } label: {
-                    Label(TimeOfDay.label(current.startTime).map { "Starts at \($0)" } ?? "Add a start time",
-                          systemImage: "clock")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.borderless)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-    }
+    // MARK: Overview
 
     @ViewBuilder
     private var travelersStrip: some View {
@@ -654,17 +699,6 @@ startTime: current.startTime,
             ?? "Trip notes"
     }
 
-    private var somedayCallout: some View {
-        VStack(spacing: 10) {
-            Label("This is a someday trip", systemImage: "sparkles").font(.headline)
-            Text("Add dates to move it into your upcoming trips.")
-                .font(.callout).foregroundStyle(.secondary)
-            Button("Add dates") { openEditor() }.buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity).padding()
-        .background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-    }
-
     // MARK: Helpers
 
     private func duplicate() async {
@@ -793,44 +827,47 @@ struct TabletopFold: Equatable {
     }
 }
 
-/// Trip detail's three bands: A (who, where, weather), B (the plan: reservations +
-/// itinerary), C (notes, todos, packing, money, documents, links).
+/// Trip detail's tab content in columns. Stacked (a phone, a pane under 640 pt, or an
+/// accessibility text size: `allowsColumns` false) every child runs top to bottom.
 ///
-/// Stacked — a phone, or any column too narrow for two — they run A, B, C, the
-/// order the screen has always read in. Side by side, B sits in its own column
-/// beside A-over-C, so the itinerary is next to the details instead of below them.
+/// Side by side: with three children the first sits over the third in the left column and the
+/// second fills the right (itinerary tab: bookings over map and places | itinerary); with two,
+/// one column each. Any other count stacks.
 ///
-/// The size class decides whether columns are WANTED (`allowsColumns`); the
-/// column minimum only decides whether they FIT in this particular pane. That
-/// second check is needed because a regular-width split-view detail pane can be
-/// as narrow as a phone (iPad portrait with the list showing, the Duo), and two
-/// 250pt columns of reservation cards would be worse than one.
+/// The size class and text size decide whether columns are WANTED (`allowsColumns`); the
+/// column minimum only decides whether they FIT in this particular pane (a regular-width
+/// split-view detail pane can be as narrow as a phone: iPad portrait with the list showing,
+/// the Duo).
 ///
-/// A `Layout` rather than an if/else between two view trees: the same three
-/// subviews are only placed differently, so crossing the threshold (rotation,
-/// Stage Manager, the Duo folding) keeps every section's state.
+/// A `Layout` rather than an if/else between two view trees: the same subviews are only
+/// placed differently, so crossing the threshold (rotation, Stage Manager, the Duo folding)
+/// keeps every section's state.
 struct TripColumnsLayout: Layout {
     var allowsColumns: Bool
     var spacing: CGFloat = 20
-    /// Narrowest a column may be: a phone's content width.
-    var minColumn: CGFloat = 340
+    /// Narrowest a column may be. 310 x 2 + spacing = 640 pt of pane (T1; was 700).
+    var minColumn: CGFloat = 310
 
     static let stackedMax: CGFloat = 672
     static let wideMax: CGFloat = 1120
 
-    private func sideBySide(_ width: CGFloat) -> Bool {
-        allowsColumns && width >= minColumn * 2 + spacing
+    private func sideBySide(_ width: CGFloat, count: Int) -> Bool {
+        (count == 2 || count == 3) && allowsColumns && width >= minColumn * 2 + spacing
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposed = proposal.width ?? Self.stackedMax
         let width = proposed.isFinite ? proposed : Self.stackedMax
-        if subviews.count == 3, sideBySide(width) {
+        if sideBySide(width, count: subviews.count) {
             let column = ProposedViewSize(width: (width - spacing) / 2, height: nil)
-            let left = subviews[0].sizeThatFits(column).height + spacing
-                + subviews[2].sizeThatFits(column).height
-            let right = subviews[1].sizeThatFits(column).height
-            return CGSize(width: width, height: max(left, right))
+            if subviews.count == 3 {
+                let left = subviews[0].sizeThatFits(column).height + spacing
+                    + subviews[2].sizeThatFits(column).height
+                let right = subviews[1].sizeThatFits(column).height
+                return CGSize(width: width, height: max(left, right))
+            }
+            let h = subviews.map { $0.sizeThatFits(column).height }.max() ?? 0
+            return CGSize(width: width, height: h)
         }
         let column = ProposedViewSize(width: min(width, Self.stackedMax), height: nil)
         let heights = subviews.map { $0.sizeThatFits(column).height }
@@ -839,15 +876,21 @@ struct TripColumnsLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        if subviews.count == 3, sideBySide(bounds.width) {
+        if sideBySide(bounds.width, count: subviews.count) {
             let w = (bounds.width - spacing) / 2
             let column = ProposedViewSize(width: w, height: nil)
-            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
-            let aHeight = subviews[0].sizeThatFits(column).height
-            subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.minY + aHeight + spacing),
-                              anchor: .topLeading, proposal: column)
-            subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
-                              anchor: .topLeading, proposal: column)
+            if subviews.count == 3 {
+                subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
+                let aHeight = subviews[0].sizeThatFits(column).height
+                subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.minY + aHeight + spacing),
+                                  anchor: .topLeading, proposal: column)
+                subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
+                                  anchor: .topLeading, proposal: column)
+            } else {
+                subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
+                subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
+                                  anchor: .topLeading, proposal: column)
+            }
             return
         }
         let w = min(bounds.width, Self.stackedMax)

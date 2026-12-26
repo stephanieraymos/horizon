@@ -17,7 +17,7 @@ enum DemoMode {
     /// `-HorizonDemoState loading|failed|empty`: which load state the screens should show.
     enum State: String, Equatable { case loading, failed, empty }
 
-    /// The trip-page tabs a route can name (the tab shell itself arrives in phase T1).
+    /// The trip-page tabs a route can name (`TripPageTab` mirrors them).
     enum TripTab: String, Equatable, CaseIterable { case overview, itinerary, pack, money, files }
 
     /// `-HorizonDemoRoute home|trip:<name>[:overview|itinerary|pack|money|files]`.
@@ -59,11 +59,14 @@ enum DemoMode {
         return trips.first { $0.name.lowercased() == n } ?? trips.first { $0.name.lowercased().hasPrefix(n) }
     }
 
-    /// Opens what the route names, so a screenshot needs no taps. The tab part is read by the
-    /// trip page once it has tabs (T1); `DemoMode.route` carries it.
+    /// Opens what the route names, so a screenshot needs no taps. The tab part selects the trip
+    /// page's tab through `ShellContinuity` (T1).
     @MainActor
     static func applyRoute(trips: TripsStore, continuity: ShellContinuity) {
-        guard case .trip(let name, _)? = route, let trip = trip(named: name, in: trips.trips) else { return }
+        guard case .trip(let name, let tab)? = route, let trip = trip(named: name, in: trips.trips) else { return }
+        if let tab, let pageTab = TripPageTab(rawValue: tab.rawValue) {
+            continuity.setTripTab(pageTab, for: trip.id)
+        }
         continuity.pushes[.home] = .trip(trip)
     }
 

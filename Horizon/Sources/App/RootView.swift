@@ -100,6 +100,8 @@ struct RootView: View {
             #if DEBUG
             if DemoMode.isActive {
                 DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode, tripSetup: tripSetup)
+                DemoMode.applyState(trips: trips, events: events)
+                DemoMode.applyRoute(trips: trips, continuity: continuity)
                 return
             }
             #endif

@@ -14,6 +14,74 @@ import AppShellKit
 enum DemoMode {
     static var isActive: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonDemo") }
 
+    /// `-HorizonDemoState loading|failed|empty`: which load state the screens should show.
+    enum State: String, Equatable { case loading, failed, empty }
+
+    /// The trip-page tabs a route can name (the tab shell itself arrives in phase T1).
+    enum TripTab: String, Equatable, CaseIterable { case overview, itinerary, pack, money, files }
+
+    /// `-HorizonDemoRoute home|trip:<name>[:overview|itinerary|pack|money|files]`.
+    enum Route: Equatable {
+        case home
+        case trip(name: String, tab: TripTab?)
+    }
+
+    /// The value after `flag`, or nil when the flag is absent or last.
+    private static func value(after flag: String, in args: [String]) -> String? {
+        guard let i = args.firstIndex(of: flag), args.indices.contains(i + 1) else { return nil }
+        return args[i + 1]
+    }
+
+    static func parseState(_ args: [String]) -> State? {
+        value(after: "-HorizonDemoState", in: args).flatMap { State(rawValue: $0.lowercased()) }
+    }
+
+    static func parseRoute(_ args: [String]) -> Route? {
+        guard let raw = value(after: "-HorizonDemoRoute", in: args) else { return nil }
+        if raw.lowercased() == "home" { return .home }
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, parts[0].lowercased() == "trip" else { return nil }
+        // A trip name has no colon, so the tab (if any) is the last part and only counts when it is a known tab.
+        if parts.count >= 3 {
+            guard let tab = TripTab(rawValue: parts[parts.count - 1].lowercased()) else { return nil }
+            let name = parts[1..<(parts.count - 1)].joined(separator: ":")
+            return name.isEmpty ? nil : .trip(name: name, tab: tab)
+        }
+        return parts[1].isEmpty ? nil : .trip(name: parts[1], tab: nil)
+    }
+
+    static var state: State? { parseState(ProcessInfo.processInfo.arguments) }
+    static var route: Route? { parseRoute(ProcessInfo.processInfo.arguments) }
+
+    /// The trip a `trip:<name>` route names: exact name first, then prefix, ignoring case.
+    static func trip(named name: String, in trips: [Trip]) -> Trip? {
+        let n = name.lowercased()
+        return trips.first { $0.name.lowercased() == n } ?? trips.first { $0.name.lowercased().hasPrefix(n) }
+    }
+
+    /// Opens what the route names, so a screenshot needs no taps. The tab part is read by the
+    /// trip page once it has tabs (T1); `DemoMode.route` carries it.
+    @MainActor
+    static func applyRoute(trips: TripsStore, continuity: ShellContinuity) {
+        guard case .trip(let name, _)? = route, let trip = trip(named: name, in: trips.trips) else { return }
+        continuity.pushes[.home] = .trip(trip)
+    }
+
+    /// `-HorizonDemoState`: `empty` shows no plans or countdowns; `loading` and `failed` are read
+    /// by the screens that gain those states (`DemoMode.state`); loading also marks trips unloaded.
+    @MainActor
+    static func applyState(trips: TripsStore, events: EventsStore) {
+        switch state {
+        case .empty?:
+            trips.trips = []
+            events.replaceForDemo([])
+        case .loading?:
+            trips.hasLoaded = false
+        case .failed?, nil:
+            break
+        }
+    }
+
     @MainActor
     static func seed(family: FamilyStore, trips: TripsStore, events: EventsStore, tripMode: TripModeStore,
                      tripSetup: TripSetupStore) {
@@ -75,6 +143,9 @@ enum DemoMode {
             Trip(familyID: familyID, name: "Yosemite", kind: .trip, destination: "Yosemite Valley",
                  departDate: day(-40), returnDate: day(-37), status: .done),
             Trip(familyID: familyID, name: "Japan", kind: .trip, destination: "Tokyo"),
+            // A one-day plan with no children (single date, nobody else listed).
+            Trip(familyID: familyID, name: "Sunday at the lake", kind: .gathering, destination: "Folsom Lake",
+                 departDate: day(5), status: .booked),
         ]
 
         // Trip Mode waits on trips, family and its own store; seeded data is loaded data.
@@ -125,19 +196,34 @@ enum DemoMode {
         let familyID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let reservations = [
+        let reservations0 = [
             Reservation(familyID: familyID, tripID: tripID, type: .lodging, title: "Lakeside Inn",
                         startAt: today, address: "4081 Lake Tahoe Blvd, South Lake Tahoe, CA", sort: 0),
             Reservation(familyID: familyID, tripID: tripID, type: .dining, title: "Dinner at the pier",
                         startAt: cal.date(byAdding: .hour, value: 19, to: today),
                         address: "1 Ski Run Blvd, South Lake Tahoe, CA", sort: 1),
         ]
+        // Two sibling lodging bookings (same type, place and times), and a hand-typed "Check-in"
+        // at the booking's time (the dedupe cases of the redesign's booking cards).
+        let checkIn = cal.date(byAdding: .hour, value: 15, to: today)
+        let checkOut = cal.date(byAdding: .hour, value: 11, to: cal.date(byAdding: .day, value: 3, to: today)!)
+        let siblings = (0..<2).map { i in
+            Reservation(familyID: familyID, tripID: tripID, type: .lodging, title: "Harbor View Suites",
+                        startAt: checkIn, endAt: checkOut, address: "500 Harbor Way, South Lake Tahoe, CA",
+                        notes: "Room \(i + 1)", sort: 2 + i)
+        }
+        let reservations = reservations0 + siblings
         let itinerary = (0..<2).map { offset in
             ItineraryDay(tripID: tripID, dayDate: cal.date(byAdding: .day, value: offset, to: today)!,
                          activities: [
                 ItineraryActivity(time: "09:00", title: offset == 0 ? "Emerald Bay hike" : "Heavenly gondola",
                                   locationName: offset == 0 ? "Emerald Bay State Park, CA" : "Heavenly Village, CA"),
                 ItineraryActivity(time: "13:00", title: "Lunch", locationName: nil),
+                // Meal rows: a named meal, and one that repeats yesterday's.
+                ItineraryActivity(time: "08:00", title: "Breakfast: Black Bear Diner", locationName: nil,
+                                  notes: offset == 1 ? "Same as yesterday" : nil),
+                // Typed by hand at the booking's own time.
+                ItineraryActivity(time: "15:00", title: "Check-in", locationName: nil),
             ])
         }
         let photos = (1...9).map { i in
@@ -170,9 +256,17 @@ enum DemoMode {
             TripTxnLink(id: stable(14), tripID: tripID, personID: me, bankTxnID: stable(34), mode: .include, expenseID: nil,
                         cents: 1200, txnDate: txn(1), merchant: "BLUE BOTTLE COFFEE #12"),
         ]
+        // To-dos with due dates: one overdue, one soon, one without.
+        let todos = [
+            TripTodo(tripID: tripID, familyID: familyID, title: "Book Saturday dinner",
+                     dueDate: cal.date(byAdding: .day, value: -1, to: today), sort: 0),
+            TripTodo(tripID: tripID, familyID: familyID, title: "Print park tickets",
+                     dueDate: cal.date(byAdding: .day, value: 3, to: today), sort: 1),
+            TripTodo(tripID: tripID, familyID: familyID, title: "Charge the camera", sort: 2),
+        ]
         return TripDetailStore.LoadSnapshot(
             reservations: reservations, itinerary: itinerary, packing: [], documents: photos,
-            todos: [], tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
+            todos: todos, tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
             bankMarks: bankLinks, pairDismissals: [])
     }
 }

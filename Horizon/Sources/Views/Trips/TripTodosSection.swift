@@ -121,7 +121,7 @@ private struct TodoRow: View {
     }
 }
 
-private struct TodoAddView: View {
+struct TodoAddView: View {
     let store: TripDetailStore
     let familyID: UUID
     let existing: TripTodo?

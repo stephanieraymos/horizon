@@ -94,6 +94,8 @@ struct HomeView: View {
                 Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // Q2: one shared entry point; the empty state and the sections keep their own add buttons.
+                if state == .loaded { quickAddRow }
                 LoadStateView(state: state, retry: { Task { await reload() } }, empty: { emptyState(model) }) {
                     if state == .loading { skeleton } else { content(model) }
                 }
@@ -353,6 +355,31 @@ struct HomeView: View {
     }
 
     private var canEdit: Bool { family.currentMember?.role == .admin }
+
+    /// A compact "Add" menu under the date (the toolbar already holds Notes and Settings, so it is
+    /// not a third trailing item). Every choice opens the editor Home already had, above the shell.
+    private var quickAddRow: some View {
+        Menu {
+            Button("New trip", systemImage: PlanKind.trip.systemImage) { newPlanKind = .trip }
+            Menu("New plan", systemImage: "calendar.badge.plus") {
+                ForEach(PlanKind.allCases.filter { $0 != .trip }) { kind in
+                    Button(kind.label, systemImage: kind.systemImage) { newPlanKind = kind }
+                }
+            }
+            Button("New date night", systemImage: "heart") { creatingDate = true }
+            if canEdit {
+                Button("New countdown, birthday or event", systemImage: "hourglass") { creatingCountdown = true }
+            }
+        } label: {
+            Label("Add", systemImage: "plus.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .tint(Theme.Colors.brand)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel("Add a plan, date or countdown")
+    }
 
     private var addButtons: some View {
         VStack(spacing: Theme.Spacing.s) {

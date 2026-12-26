@@ -50,6 +50,16 @@ struct TripDetailView: View {
     @State private var showCapture = false
     @State private var bannerAspect: CGFloat?
     @State private var editingStartTime = false
+    // Quick add (redesign Q1): the bar's text, its last result, and the editors it opens. The
+    // sheets below are owned here, never by a row or by the bar.
+    @State private var quickText = ""
+    @State private var quickNotice: QuickAddNotice?
+    @State private var quickUndo: (() async -> Void)?
+    @State private var quickBusy = false
+    @State private var editingExpense: Expense?
+    @State private var showAddPacking = false
+    @State private var showAddTodo = false
+    @State private var showNotes = false
 
     init(trip: Trip, editsAboveShell: Bool = false) {
         self.trip = trip
@@ -355,6 +365,8 @@ struct TripDetailView: View {
 
     var body: some View {
         coverUpload(foldAwareContent.background(Theme.Colors.background))
+        // A real control, so it may float: compact, and the page above it scrolls to its end.
+        .safeAreaInset(edge: .bottom, spacing: 0) { quickAddBar }
         .navigationTitle(current.name)
         #if !targetEnvironment(macCatalyst)
         .navigationBarTitleDisplayMode(.inline)
@@ -447,6 +459,18 @@ struct TripDetailView: View {
                                       initialTitle: ctx.initialTitle)
                 .environment(detail)
         }
+        .foldSafeSheet(item: $editingExpense, aboveShell: editsAboveShell) { expense in
+            ExpenseEditView(store: detail, expense: expense, travelerNames: current.travelers ?? [])
+        }
+        .foldSafeSheet(isPresented: $showAddPacking, aboveShell: editsAboveShell) {
+            PackingItemEditView(store: detail, existing: nil,
+                                travelers: PackingModel.travelers(of: current, among: family.members),
+                                defaultPerson: nil, defaultCategory: nil)
+        }
+        .foldSafeSheet(isPresented: $showAddTodo, aboveShell: editsAboveShell) {
+            TodoAddView(store: detail, familyID: current.familyID, existing: nil)
+        }
+        .navigationDestination(isPresented: $showNotes) { TripNotesEditorView(trip: current) }
         .foldSafeSheet(isPresented: $showMemories, aboveShell: editsAboveShell) {
             MemoriesView(store: detail, tripName: current.name)
         }
@@ -505,6 +529,131 @@ struct TripDetailView: View {
         } message: { message in Text(message) }
         // Every foldSafeSheet above and in the sections: closing one reloads only this plan.
         .environment(\.sheetOwnerTripID, trip.id)
+    }
+
+    // MARK: Quick add (redesign Q1)
+
+    private var quickAddBar: some View {
+        QuickAddBar(text: $quickText, tab: selectedTab, isTravel: current.kind.isTravel,
+                    kinds: QuickAddKind.allCases.filter { current.kind.isTravel || $0 != .packing },
+                    notice: quickNotice,
+                    submit: { quickPerform($0) },
+                    choose: { quickChoose($0) },
+                    undo: { quickUndoLast() },
+                    dismissNotice: { quickNotice = nil; quickUndo = nil })
+    }
+
+    /// Today when it falls inside the plan, else the first day (civil-day ordinals, no Date compare).
+    private var quickAddDate: Date {
+        let today = Date()
+        guard let start = current.departDate else { return today }
+        let t = ItineraryDisplay.key(of: today)
+        let s = ItineraryDisplay.key(of: start)
+        let e = current.returnDate.map { ItineraryDisplay.key(of: $0) } ?? s
+        return (t >= s && t <= e) ? today : start
+    }
+
+    /// A kind from the "+" menu: the typed text carries over when there is some, else the editor opens blank.
+    private func quickChoose(_ kind: QuickAddKind) {
+        if let route = QuickAddRouter.routeForced(kind, quickText) {
+            // A link kind with text that is not a link is not guessed at: go where links live.
+            if kind == .link, !QuickAddRouter.isLink(route.title) { select(.files); return }
+            quickPerform(route)
+            return
+        }
+        switch kind {
+        case .activity: editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate)
+        case .meal:     editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate,
+                                                               initialTitle: MealSlot.dinner.titlePrefix)
+        case .booking:  editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
+        case .packing:  showAddPacking = true
+        case .todo:     showAddTodo = true
+        case .expense:  editingExpense = quickExpense(title: nil, amount: nil)
+        case .note:     select(.files); showNotes = true
+        case .link, .file: select(.files)
+        case .photo:    showMemories = true
+        }
+    }
+
+    private func quickExpense(title: String?, amount: Double?) -> Expense {
+        Expense(tripID: detail.tripID, description: title, amount: amount ?? 0,
+                spentOn: current.departDate ?? Date(), status: .purchased)
+    }
+
+    /// Opens the existing editor prefilled, or adds at once through the store's own methods. A
+    /// failed write is reported by the store, keeps the text, and publishes nothing.
+    private func quickPerform(_ route: QuickAddRoute) {
+        guard !quickBusy else { return }
+        let title = route.title
+        switch route.kind {
+        case .activity, .meal:
+            editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate,
+                                                   initialTitle: title)
+            quickText = ""
+        case .booking:
+            editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other, title: title)
+            quickText = ""
+        case .expense:
+            editingExpense = quickExpense(title: title, amount: route.amount)
+            quickText = ""
+        case .note:
+            select(.files)
+            showNotes = true
+        case .photo:
+            showMemories = true
+        case .file:
+            select(.files)
+        case .packing, .todo, .link:
+            guard detail.hasLoaded else {
+                ActionErrors.shared.report("This plan is still loading. Try again in a moment.")
+                return
+            }
+            quickBusy = true
+            Task {
+                defer { quickBusy = false }
+                await quickAddAtOnce(route)
+            }
+        }
+    }
+
+    private func quickAddAtOnce(_ route: QuickAddRoute) async {
+        let title = route.title
+        switch route.kind {
+        case .packing:
+            let item = PackingItem(tripID: detail.tripID, memberID: nil, item: title)
+            guard await detail.savePacking(item) else { return }
+            quickDone("Added “\(title)” to packing", undo: { await detail.deletePacking(item) }, tab: .pack)
+        case .todo:
+            let todo = TripTodo(tripID: detail.tripID, familyID: current.familyID, title: title,
+                                sort: detail.todos.count, createdBy: family.currentMember?.userID)
+            guard await detail.saveTodo(todo) else { return }
+            quickDone("Added “\(title)” to your to-dos", undo: { await detail.deleteTodo(todo) }, tab: .pack)
+        case .link:
+            guard await detail.addLink(familyID: current.familyID, url: title, title: nil,
+                                       createdBy: family.currentMember?.userID) else { return }
+            quickDone("Added the link", undo: nil, tab: .files)
+        default:
+            break
+        }
+    }
+
+    private func quickDone(_ message: String, undo: (() async -> Void)?, tab: TripPageTab) {
+        quickText = ""
+        select(tab)
+        quickUndo = undo
+        quickNotice = QuickAddNotice(message: message, canUndo: undo != nil)
+    }
+
+    private func quickUndoLast() {
+        guard let undo = quickUndo, !quickBusy else { return }
+        // Cleared first: a second tap must not delete twice.
+        quickUndo = nil
+        quickNotice = nil
+        quickBusy = true
+        Task {
+            defer { quickBusy = false }
+            await undo()
+        }
     }
 
     /// A booking detail's Edit: opens the editor once the detail sheet has finished closing.

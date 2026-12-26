@@ -326,7 +326,7 @@ final class EventsStore {
 
     #if DEBUG
     /// Demo mode only (`DemoMode`): replace the rows without a fetch.
-    func replaceForDemo(_ rows: [FamilyEvent]) { events = rows }
+    func replaceForDemo(_ rows: [FamilyEvent]) { events = rows; hasLoaded = true }
     #endif
 
     // MARK: - Trip linking

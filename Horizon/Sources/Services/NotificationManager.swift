@@ -42,7 +42,7 @@ enum NotificationManager {
                   let at9 = cal.date(bySettingHour: 9, minute: 0, second: 0, of: fire),
                   at9 > now else { continue }
             schedule(id: "trip-\(trip.id.uuidString)",
-                     title: "✈️ \(trip.name)",
+                     title: trip.name,
                      body: "Your trip is in \(tripLeadDays) days — time to start packing!",
                      at: at9)
         }
@@ -70,7 +70,7 @@ enum NotificationManager {
             var body = "Date time is coming up"
             if let loc = date.primaryLocationName { body = "Tonight at \(loc)" }
             schedule(id: "date-\(date.id.uuidString)",
-                     title: "💕 \(date.title)",
+                     title: date.title,
                      body: body,
                      at: fire)
         }
@@ -86,7 +86,8 @@ enum NotificationManager {
         let cal = Calendar.current
         for item in countdowns where item.trip == nil && item.daysAway >= 0 && item.daysAway <= 60 {
             let day = cal.startOfDay(for: item.date)
-            let title = "\(item.emoji ?? "⏳") \(item.title)"
+            // Text only: no emoji prefix in a notification title.
+            let title = item.title
             if let at9 = cal.date(bySettingHour: 9, minute: 0, second: 0, of: day) {
                 // With an exact time, never remind after it: a 7:30 AM race gets
                 // its nudge at 6:30, not at 9.

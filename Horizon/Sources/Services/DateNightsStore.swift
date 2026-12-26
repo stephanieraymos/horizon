@@ -11,6 +11,10 @@ import Supabase
 final class DateNightsStore {
     private(set) var dates: [DateNight] = []
     var error: String?
+    /// False until a load SUCCEEDS, so the Dates tab can tell loading from empty; a failed
+    /// load never sets it. `loadError` (cleared by the next success) lets it show "failed".
+    private(set) var hasLoaded = false
+    private(set) var loadError: String?
 
     /// Ideas = idea_only true, no scheduled_at.
     var ideas: [DateNight] {
@@ -37,6 +41,9 @@ final class DateNightsStore {
 
     /// Publishes only a successful answer: a failure keeps the rows already shown.
     func load() async {
+        #if DEBUG
+        guard !DemoMode.isActive else { return }
+        #endif
         if let loadTask { await loadTask.value; return }
         let task = Task { await performLoad() }
         loadTask = task
@@ -58,8 +65,11 @@ final class DateNightsStore {
             // An account change during the await: never show the old account's dates.
             guard LoadFlight.isCurrent(epoch) else { return }
             dates = rows
+            hasLoaded = true
+            loadError = nil
         } catch {
             guard LoadFlight.isCurrent(epoch) else { return }
+            loadError = error.localizedDescription
             self.error = error.localizedDescription
         }
     }
@@ -70,7 +80,14 @@ final class DateNightsStore {
         loadTask = nil
         dates = []
         error = nil
+        hasLoaded = false
+        loadError = nil
     }
+
+    #if DEBUG
+    /// Demo mode only (`DemoMode`): replace the rows without a fetch.
+    func replaceForDemo(_ rows: [DateNight]) { dates = rows; hasLoaded = true }
+    #endif
 
     @discardableResult
     func save(_ date: DateNight, movieChanged: Bool) async -> Bool {

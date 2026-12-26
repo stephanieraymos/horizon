@@ -70,11 +70,12 @@ enum DemoMode {
     /// `-HorizonDemoState`: `empty` shows no plans or countdowns; `loading` and `failed` are read
     /// by the screens that gain those states (`DemoMode.state`); loading also marks trips unloaded.
     @MainActor
-    static func applyState(trips: TripsStore, events: EventsStore) {
+    static func applyState(trips: TripsStore, events: EventsStore, dates: DateNightsStore? = nil) {
         switch state {
         case .empty?:
             trips.trips = []
             events.replaceForDemo([])
+            dates?.replaceForDemo([])
         case .loading?:
             trips.hasLoaded = false
         case .failed?, nil:
@@ -185,6 +186,47 @@ enum DemoMode {
                         eventType: FamilyEventType.vacation.rawValue, eventDate: day(12),
                         emoji: "✈️", tripID: maui.id),
         ])
+    }
+
+    /// What Countdowns and Dates show for `-HorizonDemoState loading|failed`; `empty` needs no override
+    /// (the stores are emptied). nil = show what the stores say.
+    static var forcedLoadState: LoadState? {
+        switch state {
+        case .loading?: .loading
+        case .failed?:  .failed("Couldn't load. Check your connection and try again.")
+        case .empty?, nil: nil
+        }
+    }
+
+    /// Date nights for the Dates tab: an upcoming one with a photo and who's going, an idea, a memory.
+    /// Built by decoding row JSON, so the model's Popcorn-owned `with_person_ids` needs no setter.
+    @MainActor
+    static func seedDates(_ dates: DateNightsStore, family: FamilyStore) {
+        let familyID = family.members.first?.familyID ?? UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let iso = ISO8601DateFormatter()
+        func at(_ days: Int, hour: Int) -> String {
+            let d = cal.date(byAdding: .hour, value: hour, to: cal.date(byAdding: .day, value: days, to: today)!)!
+            return iso.string(from: d)
+        }
+        let going = family.members.prefix(2).map { "\"\($0.id.uuidString)\"" }.joined(separator: ",")
+        let now = iso.string(from: Date())
+        func row(_ title: String, category: String, idea: Bool, when: String?, extra: String = "") -> String {
+            let scheduled = when.map { "\"scheduled_at\":\"\($0)\"," } ?? ""
+            return "{\"id\":\"\(UUID().uuidString)\",\"family_id\":\"\(familyID.uuidString)\",\"title\":\"\(title)\","
+                + "\"category\":\"\(category)\",\"idea_only\":\(idea),\(scheduled)\(extra)"
+                + "\"created_at\":\"\(now)\",\"updated_at\":\"\(now)\"}"
+        }
+        let json = "[" + [
+            row("Sushi at Mikuni", category: "Dinner", idea: false, when: at(9, hour: 19),
+                extra: "\"photo_url\":\"demo/date-night.jpg\",\"with_person_ids\":[\(going)],"),
+            row("Stargazing at the lake", category: "Adventure", idea: true, when: nil),
+            row("Pottery class", category: "Activity", idea: false, when: at(-20, hour: 18), extra: "\"rating\":4,"),
+        ].joined(separator: ",") + "]"
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        dates.replaceForDemo((try? decoder.decode([DateNight].self, from: Data(json.utf8))) ?? [])
     }
 
     /// What a trip's detail store shows in demo mode, in memory only: reservations and

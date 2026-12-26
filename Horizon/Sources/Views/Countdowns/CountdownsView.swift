@@ -52,6 +52,8 @@ struct CountdownsView: View {
     }
     @State private var showPast = false
     @State private var search = ""
+    /// The countdown waiting on "Delete?" (swipe and context menu both set it).
+    @State private var deleting: FamilyEvent?
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", countdowns = "Countdowns", trips = "Trips", events = "Events"
@@ -94,16 +96,25 @@ struct CountdownsView: View {
             .padding(.horizontal)
             .padding(.vertical, 10)
 
+            // Loading, failed and empty are three screens; unknown is never empty.
             // Past countdowns keep the list up even when nothing is ahead —
             // the empty state would otherwise leave them unreachable.
-            if items.isEmpty && pastCountdowns.isEmpty && !search.isEmpty {
-                ContentUnavailableView.search
-            } else if items.isEmpty && pastCountdowns.isEmpty {
-                emptyState
-            } else {
-                list(items)
+            let state = loadState(isEmpty: items.isEmpty && pastCountdowns.isEmpty && search.isEmpty)
+            LoadStateView(state: state, retry: reload, empty: { emptyState }) {
+                if state == .loading {
+                    ScrollView { SkeletonCards() }.scrollDisabled(true)
+                } else if items.isEmpty && pastCountdowns.isEmpty {
+                    ContentUnavailableView.search
+                } else {
+                    list(items)
+                }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \"\($0.title)\"?" },
+                       message: { _ in "This countdown is removed for everyone in the family." },
+                       action: { e in Task { await events.delete(e) } })
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(FamilyPalette.groundGrouped)
@@ -148,6 +159,31 @@ struct CountdownsView: View {
         .task {
             await trips.refreshIfStale()
             await events.refreshIfStale()
+            await family.refreshIfStale()
+        }
+    }
+
+    // MARK: - Load state
+
+    /// Unknown is not empty: until BOTH stores have loaded once the screen is loading (or failed, if a
+    /// load errored); after that a refresh that fails keeps what is shown.
+    private func loadState(isEmpty: Bool) -> LoadState {
+        #if DEBUG
+        if let forced = DemoMode.forcedLoadState { return forced }
+        #endif
+        if !(trips.hasLoaded && events.hasLoaded) {
+            if trips.lastLoadFailure != nil || events.lastLoadFailure != nil {
+                return .failed(trips.loadError ?? events.error ?? "Couldn't load your countdowns.")
+            }
+            return .loading
+        }
+        return isEmpty ? .empty : .loaded
+    }
+
+    private func reload() {
+        Task {
+            await trips.load(joining: false)
+            await events.load(joining: false)
             await family.refreshIfStale()
         }
     }
@@ -234,12 +270,10 @@ struct CountdownsView: View {
                 .contextMenu {
                     Button("Edit countdown", systemImage: "pencil") { editing = e }
                     Button("Plan something around it…", systemImage: "calendar.badge.plus") { planFrom = e }
-                    Button("Delete", systemImage: "trash", role: .destructive) {
-                        Task { await events.delete(e) }
-                    }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
                 }
                 .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) { Task { await events.delete(e) } } label: {
+                    Button(role: .destructive) { deleting = e } label: {
                         Label("Delete", systemImage: "trash")
                     }
                 }
@@ -281,7 +315,13 @@ struct CountdownsView: View {
                 ForEach(pastCountdowns) { e in
                     Button { pushedCountdown.wrappedValue = .countdown(e) } label: {
                         HStack(spacing: 12) {
-                            Text(e.emoji?.nilIfBlank ?? "⏳").font(.title3)
+                            // Her own emoji, when she typed one; else the hourglass line icon.
+                            if let emoji = e.emoji?.nilIfBlank {
+                                Text(emoji).font(.title3)
+                            } else {
+                                Image(systemName: "hourglass").font(.title3)
+                                    .foregroundStyle(DataKind.countdown.color)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(e.title).foregroundStyle(FamilyPalette.ink)
                                 Text(CountdownFormat.date(e.eventDate))

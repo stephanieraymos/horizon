@@ -108,7 +108,7 @@ enum CountdownBuilder {
             out.append(Countdown(
                 id: "plan-\(t.id.uuidString)", source: .plan(t), title: t.name, date: depart,
                 emoji: nil, systemImage: t.kind.systemImage,
-                tint: t.kind.isTravel ? Theme.Colors.brand : .orange,
+                tint: DataKind.itinerary.color,
                 detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
                 badge: t.kind.label,
                 category: t.kind.isTravel ? .trips : .events,
@@ -200,16 +200,18 @@ enum CountdownBuilder {
         return type
     }
 
+    /// One colour for every countdown (the countdown kind); what it IS shows in its icon and badge.
     static func appearance(for eventType: String?) -> (symbol: String, tint: Color) {
+        let tint = DataKind.countdown.color
         switch eventType {
-        case FamilyEventType.birthday.rawValue:    return ("birthday.cake.fill", .pink)
-        case FamilyEventType.anniversary.rawValue: return ("heart.fill", .purple)
-        case FamilyEventType.holiday.rawValue:     return ("star.fill", .orange)
-        case FamilyEventType.milestone.rawValue:   return ("flag.fill", .indigo)
-        case FamilyEventType.vacation.rawValue:    return ("airplane", Theme.Colors.brand)
-        case FamilyEventType.outing.rawValue:      return ("figure.walk", .green)
-        case FamilyEventType.school.rawValue:      return ("graduationcap.fill", .blue)
-        default:                                   return ("hourglass", .teal)
+        case FamilyEventType.birthday.rawValue:    return ("birthday.cake", tint)
+        case FamilyEventType.anniversary.rawValue: return ("heart", tint)
+        case FamilyEventType.holiday.rawValue:     return ("star", tint)
+        case FamilyEventType.milestone.rawValue:   return ("flag", tint)
+        case FamilyEventType.vacation.rawValue:    return ("airplane", tint)
+        case FamilyEventType.outing.rawValue:      return ("figure.walk", tint)
+        case FamilyEventType.school.rawValue:      return ("graduationcap", tint)
+        default:                                   return ("hourglass", tint)
         }
     }
 

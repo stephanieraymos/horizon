@@ -31,7 +31,7 @@ struct LiveCountdown: View {
                         .foregroundStyle(FamilyPalette.inkSecondary)
                         .multilineTextAlignment(.center)
                 } else if Calendar.current.isDate(target, inSameDayAs: now) {
-                    Text("Today")
+                    Label("Today", systemImage: "sparkles")
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .foregroundStyle(tint)
                     if hasExactTime {

@@ -546,6 +546,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showTemplates = false
     @State private var showTravelers = false
+    /// Non-nil while "Sign out?" is asking.
+    @State private var confirmingSignOut: Bool?
     @State private var releaseStore = ReleaseNotesStore(client: supabase, appKey: "horizon")
     @AppStorage("notifications.enabled") private var notificationsEnabled = true
     /// horizon#5: default OFF until the on-device eval passes its gate.
@@ -592,9 +594,7 @@ struct SettingsView: View {
                     if let member = family.currentMember {
                         LabeledContent("Member", value: member.name)
                     }
-                    Button("Sign Out", role: .destructive) {
-                        Task { await auth.signOut() }
-                    }
+                    Button("Sign Out", role: .destructive) { confirmingSignOut = true }
                 }
                 Section {
                     AboutReleasesRow(store: releaseStore, tint: .horizonBrand)
@@ -615,6 +615,11 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showTemplates) { PackingTemplatesView() }
             .sheet(isPresented: $showTravelers) { TravelerProfilesView() }
+            .confirmDelete(item: $confirmingSignOut,
+                           title: { _ in "Sign out of Horizon?" },
+                           message: { _ in "You'll need to sign in again to see your plans." },
+                           confirmLabel: "Sign Out",
+                           action: { _ in Task { await auth.signOut() } })
         }
     }
 }

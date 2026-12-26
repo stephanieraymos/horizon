@@ -97,14 +97,15 @@ final class FamilyStore {
 
     /// Synthetic, never-persisted birthday events derived from members' birthdays.
     /// Shared by the Home tab and the Countdown board so the synthesis lives in one
-    /// place (id == member.id keeps them stable and member-scoped).
+    /// place (id == member.id keeps them stable and member-scoped). No emoji: the cake is
+    /// drawn as a line icon (`CountdownBuilder.appearance`).
     var birthdayEvents: [FamilyEvent] {
         guard let familyID = members.first?.familyID else { return [] }
         return members.compactMap { m in
             guard let b = m.birthday else { return nil }
             return FamilyEvent(id: m.id, familyID: familyID, title: "\(m.name)'s Birthday",
                                eventType: FamilyEventType.birthday.rawValue, eventDate: b,
-                               isAnnual: true, emoji: "🎂")
+                               isAnnual: true)
         }
     }
 

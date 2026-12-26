@@ -60,3 +60,24 @@ struct EmptyStateCard<Actions: View>: View {
         .horizonCard()
     }
 }
+
+/// Grey placeholder cards for a screen that has nothing to show yet; `LoadStateView(.loading)`
+/// washes them with `.redacted`.
+struct SkeletonCards: View {
+    var count = 3
+    var height: CGFloat = 120
+    var body: some View {
+        VStack(spacing: Theme.Spacing.s) {
+            ForEach(0..<count, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Placeholder title").font(.headline)
+                    Text("Placeholder detail text").font(.subheadline)
+                }
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                .padding(Theme.Spacing.m)
+                .horizonCard()
+            }
+        }
+        .padding(.horizontal)
+    }
+}

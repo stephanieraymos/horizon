@@ -20,6 +20,8 @@ struct ClockDigits: View {
     var label: Color = FamilyPalette.inkSecondary
     // Grows with Dynamic Type, capped at 1.5x so four groups still fit a card.
     @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
+    // The D / HR / MIN / S label never drops below a scaled 11 pt.
+    @ScaledMetric(relativeTo: .caption2) private var unitFloor: CGFloat = 11
     private var s: CGFloat { size * min(scale, 1.5) }
 
     var body: some View {
@@ -52,7 +54,7 @@ struct ClockDigits: View {
                 .foregroundStyle(digit)
                 .contentTransition(.numericText(countsDown: true))
             Text(unit)
-                .font(.system(size: max(9, s * 0.24), weight: .semibold))
+                .font(.system(size: max(unitFloor, s * 0.24), weight: .semibold))
                 .foregroundStyle(label)
         }
     }
@@ -71,6 +73,7 @@ struct CountdownCard: View {
     var large = false
     // Scale with Dynamic Type: at accessibility sizes the text rows outgrow a
     // fixed 148 pt and the title was clipped off the top.
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .headline) private var smallHeight: CGFloat = 148
     @ScaledMetric(relativeTo: .title3) private var largeHeight: CGFloat = 196
     @ScaledMetric(relativeTo: .headline) private var watermark: CGFloat = 104
@@ -131,7 +134,7 @@ struct CountdownCard: View {
                 }
                 Text(item.title)
                     .font(large ? .title3.weight(.bold) : .headline)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 Spacer(minLength: 6)
                 Text(item.badge)
                     .font(.caption2.weight(.semibold))
@@ -141,7 +144,7 @@ struct CountdownCard: View {
             Text(CountdownFormat.subtitle(item))
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.88))
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             Spacer(minLength: 0)
             clock
         }
@@ -163,7 +166,7 @@ struct CountdownCard: View {
                             size: large ? 40 : 28,
                             digit: .white, colon: .white.opacity(0.6), label: .white.opacity(0.78))
             } else if Calendar.current.isDate(target, inSameDayAs: context.date) {
-                Text("Today")
+                Label("Today", systemImage: "sparkles")
                     .font(.system(large ? .title2 : .title3, design: .rounded).weight(.bold))
             } else {
                 // Only on a screen left open past its day; the next refresh drops it.
@@ -192,7 +195,8 @@ struct PeriodCard: View {
                             "countdowns.period.\(period.rawValue).style")
     }
 
-    private var tint: Color { period == .month ? .orange : .cyan }
+    // The bar and ring sit on a dark backdrop by design, so they are white, not a hue.
+    private var tint: Color { .white }
 
     var body: some View {
         TimelineView(.periodic(from: CountdownTick.origin, by: 1)) { context in
@@ -204,7 +208,8 @@ struct PeriodCard: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
-                            Text(period == .month ? "🌙" : "🌍").font(.headline)
+                            Image(systemName: period == .month ? "moon" : "globe").font(.headline)
+                                .accessibilityHidden(true)
                             Text(period == .month ? "This Month" : "This Year").font(.headline)
                         }
                         Text(rangeLabel(span))
@@ -238,7 +243,7 @@ struct PeriodCard: View {
         }
         .frame(height: height)
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 5) }
+        .overlay(alignment: .leading) { Rectangle().fill(DataKind.countdown.color).frame(width: 5) }
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contextMenu {

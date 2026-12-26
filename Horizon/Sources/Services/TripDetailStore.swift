@@ -649,24 +649,7 @@ final class TripDetailStore {
     /// Every activity grouped by calendar day and sorted by time — the timeline
     /// display model. Merges duplicate day rows for the same date into one group.
     var itineraryTimeline: [ItineraryDayGroup] {
-        let cal = Calendar.current
-        var byDate: [Date: [ItineraryEntry]] = [:]
-        for day in itinerary {
-            let key = cal.startOfDay(for: day.dayDate)
-            for act in day.activities {
-                byDate[key, default: []].append(ItineraryEntry(activity: act, dayID: day.id))
-            }
-        }
-        return byDate.keys.sorted().map { date in
-            let all = byDate[date]!
-            // Once the day is manually ordered (any activity has a sort), honor
-            // that; otherwise fall back to chronological (time) order.
-            let manual = all.contains { $0.activity.sort != nil }
-            let entries = manual
-                ? all.sorted { ($0.activity.sort ?? .max) < ($1.activity.sort ?? .max) }
-                : all.sorted { ItineraryTime.sortValue($0.activity.time) < ItineraryTime.sortValue($1.activity.time) }
-            return ItineraryDayGroup(date: date, entries: entries)
-        }
+        ItineraryDisplay.timeline(days: itinerary)
     }
 
     /// Persists a manual reorder for a day: moves the dragged activities to sit

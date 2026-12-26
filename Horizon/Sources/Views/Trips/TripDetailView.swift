@@ -407,7 +407,8 @@ struct TripDetailView: View {
         }
         .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell) { ctx in
             ItineraryActivityEditView(store: detail, activity: ctx.activity,
-                                      fromDayID: ctx.fromDayID, initialDate: ctx.date)
+                                      fromDayID: ctx.fromDayID, initialDate: ctx.date,
+                                      initialTitle: ctx.initialTitle)
                 .environment(detail)
         }
         .foldSafeSheet(isPresented: $showMemories, aboveShell: editsAboveShell) {
@@ -674,47 +675,7 @@ startTime: current.startTime,
     // MARK: Itinerary
 
     private var itinerarySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(current.kind.isTravel ? "Itinerary" : "Schedule") {
-                Button {
-                    editingActivity = ItineraryEditContext(
-                        activity: nil, fromDayID: nil,
-                        date: current.departDate ?? detail.itineraryTimeline.first?.date ?? Date())
-                } label: { Image(systemName: "plus.circle.fill").font(.title3) }
-                .accessibilityLabel("Add activity")
-            }
-
-            if !detail.hasItinerary {
-                emptyHint(current.kind.isTravel
-                          ? "Plan a day-by-day schedule."
-                          : "Plan the schedule — when things happen.")
-            } else {
-                ForEach(detail.itineraryTimeline) { group in
-                    ItineraryDayTimeline(
-                        group: group,
-                        dayNumber: dayNumber(for: group.date),
-                        onTap: { entry in
-                            editingActivity = ItineraryEditContext(
-                                activity: entry.activity, fromDayID: entry.dayID, date: group.date)
-                        },
-                        onDelete: { entry in
-                            Task { await detail.deleteActivity(id: entry.activity.id, fromDayID: entry.dayID) }
-                        },
-                        onReorder: { ids, target in
-                            Task { await detail.reorderDay(date: group.date, moving: ids, before: target.activity.id) }
-                        })
-                }
-            }
-        }
-    }
-
-    /// "Day N" relative to the trip's departure (1-based); nil for a someday trip.
-    private func dayNumber(for date: Date) -> Int? {
-        guard let depart = current.departDate else { return nil }
-        let cal = Calendar.current
-        let n = cal.dateComponents([.day], from: cal.startOfDay(for: depart),
-                                   to: cal.startOfDay(for: date)).day ?? 0
-        return n >= 0 ? n + 1 : nil
+        ItinerarySection(store: detail, trip: current) { editingActivity = $0 }
     }
 
     private var notesSection: some View {

@@ -300,9 +300,15 @@ enum DemoMode {
                         notes: "Room \(i + 1)", sort: 2 + i)
         }
         let reservations = reservations0 + siblings
+        // The booking sync's own check-in rows for the two sibling suites (reservation ids), so the
+        // hand-typed "Check-in" below is a visible duplicate to hide and the siblings fold to one line.
+        let syncedCheckIns = siblings.map { r in
+            ItineraryActivity(time: "3:00 PM", title: "Check-in: \(r.title)", locationName: r.address,
+                              reservationID: r.id)
+        }
         let itinerary = (0..<2).map { offset in
             ItineraryDay(tripID: tripID, dayDate: cal.date(byAdding: .day, value: offset, to: today)!,
-                         activities: [
+                         activities: (offset == 0 ? syncedCheckIns : []) + [
                 ItineraryActivity(time: "09:00", title: offset == 0 ? "Emerald Bay hike" : "Heavenly gondola",
                                   locationName: offset == 0 ? "Emerald Bay State Park, CA" : "Heavenly Village, CA"),
                 ItineraryActivity(time: "13:00", title: "Lunch", locationName: nil),

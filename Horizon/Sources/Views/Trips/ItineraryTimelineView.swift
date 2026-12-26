@@ -7,6 +7,8 @@ struct ItineraryEditContext: Identifiable {
     let activity: ItineraryActivity?
     let fromDayID: UUID?
     let date: Date
+    /// A new meal opens with "Breakfast: " already typed (the title convention, no new key).
+    var initialTitle: String? = nil
 }
 
 /// Infers an activity type icon + color from its title, so existing activities
@@ -31,94 +33,314 @@ enum ItineraryStyle {
     }
 }
 
-/// One calendar day of the itinerary: a header (Day N · weekday) with its
-/// activities beneath in a connected timeline — the pattern used by TripIt /
-/// Wanderlog. Each activity shows a type icon; drag one onto another to reorder.
-struct ItineraryDayTimeline: View {
-    let group: ItineraryDayGroup
-    let dayNumber: Int?
-    let onTap: (ItineraryEntry) -> Void
-    let onDelete: (ItineraryEntry) -> Void
-    /// (draggedActivityIDs, targetEntry) — drop the dragged item before target.
-    let onReorder: ([String], ItineraryEntry) -> Void
+/// What an itinerary row can do. Closures, so a row never owns a presenter: `ItinerarySection`
+/// owns the confirmation, `TripDetailView` owns the editor sheet.
+struct ItineraryRowActions {
+    var edit: (ItineraryRow, Date) -> Void
+    var toggleDone: (ItineraryRow, Date) -> Void
+    var moveToDay: (ItineraryRow, Date) -> Void
+    var moveUp: (ItineraryRow, Date) -> Void
+    var moveDown: (ItineraryRow, Date) -> Void
+    /// `dayOffset` -1 = same as yesterday, +1 = same tomorrow.
+    var copy: (ItineraryRow, Date, Int) -> Void
+    var delete: (ItineraryRow) -> Void
+    var addActivity: (Date) -> Void
+    var addMeal: (Date, MealSlot) -> Void
+}
 
-    @State private var dropTargetID: UUID?
-    private let rail = Color.secondary.opacity(0.28)
+/// One calendar day of the itinerary: "Day N" pill, date, Today pill, then its rows. A row is ONE
+/// plain Button (open the editor) plus a context menu; the done checkbox is its own control beside it.
+struct ItineraryDayTimeline: View {
+    let plan: ItineraryDayPlan
+    let dayNumber: Int?
+    let isToday: Bool
+    /// Dates this day's rows can move to (the trip's days), already without this day.
+    let moveTargets: [ItineraryMoveTarget]
+    let actions: ItineraryRowActions
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var timeWidth: CGFloat = 62
+
+    init(plan: ItineraryDayPlan, dayNumber: Int?, isToday: Bool,
+         moveTargets: [ItineraryMoveTarget], actions: ItineraryRowActions) {
+        self.plan = plan; self.dayNumber = dayNumber; self.isToday = isToday
+        self.moveTargets = moveTargets; self.actions = actions
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if let dayNumber {
-                    Text("Day \(dayNumber)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.Colors.brand)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(Theme.Colors.brand.opacity(0.15), in: Capsule())
+        VStack(alignment: .leading, spacing: Theme.Spacing.s + 4) {
+            header
+
+            if plan.rows.isEmpty {
+                Text("Nothing planned yet.").font(.callout).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(plan.rows.enumerated()), id: \.element.id) { idx, row in
+                        if idx > 0 { Divider().padding(.leading, 44) }
+                        rowView(row, index: idx)
+                    }
                 }
-                Text(group.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(group.entries.enumerated()), id: \.element.id) { idx, entry in
-                    row(entry, isFirst: idx == 0, isLast: idx == group.entries.count - 1)
-                        .contentShape(Rectangle())
-                        .background(dropTargetID == entry.id ? Theme.Colors.brand.opacity(0.10) : .clear,
-                                    in: RoundedRectangle(cornerRadius: 8))
-                        .onTapGesture { onTap(entry) }
-                        .draggable(entry.activity.id.uuidString)
-                        .dropDestination(for: String.self) { ids, _ in
-                            onReorder(ids, entry); return true
-                        } isTargeted: { dropTargetID = $0 ? entry.id : nil }
-                        .contextMenu {
-                            Button("Edit", systemImage: "pencil") { onTap(entry) }
-                            Button("Delete", systemImage: "trash", role: .destructive) { onDelete(entry) }
-                        }
-                }
-            }
+            footer
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
+        .horizonCard()
     }
 
-    private func row(_ entry: ItineraryEntry, isFirst: Bool, isLast: Bool) -> some View {
-        let style = ItineraryStyle.on(entry.activity.title)
-        let timed = ItineraryTime.display(entry.activity.time)
-        return HStack(alignment: .top, spacing: 10) {
-            Text(timed ?? "All day")
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(timed != nil ? Theme.Colors.brand : .secondary)
-                .frame(width: 62, alignment: .trailing)
-                .padding(.top, 7)
+    private var header: some View {
+        HStack(spacing: 8) {
+            if let dayNumber { KindChip(.itinerary, "Day \(dayNumber)") }
+            Text(plan.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                .font(.subheadline.weight(.semibold))
+            if isToday { KindChip(.booking, "Today") }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
 
-            // Type-icon badge with a rail connecting it to the neighbours.
-            VStack(spacing: 0) {
-                Rectangle().fill(rail).frame(width: 2, height: 7).opacity(isFirst ? 0 : 1)
-                ZStack {
-                    Circle().fill(style.color.opacity(0.16)).frame(width: 28, height: 28)
-                    Image(systemName: style.icon).font(.caption2).foregroundStyle(style.color)
-                }
-                Rectangle().fill(rail).frame(width: 2).frame(maxHeight: .infinity).opacity(isLast ? 0 : 1)
+    private var footer: some View {
+        HStack(spacing: Theme.Spacing.m) {
+            Button { actions.addActivity(plan.date) } label: {
+                Label("Activity", systemImage: "plus").frame(minHeight: 44)
             }
-            .frame(width: 28)
+            Menu {
+                ForEach(MealSlot.allCases) { slot in
+                    Button(slot.label, systemImage: "fork.knife") { actions.addMeal(plan.date, slot) }
+                }
+            } label: {
+                Label("Meal", systemImage: "fork.knife").frame(minHeight: 44)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.borderless)
+        .tint(DataKind.itinerary.color)
+    }
 
+    // MARK: Row
+
+    private func rowView(_ row: ItineraryRow, index: Int) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            checkbox(row)
+            Button { actions.edit(row, plan.date) } label: { rowContent(row) }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contextMenu { menu(row, index: index) }
+                .accessibilityLabel(accessibilityText(row))
+                .accessibilityHint("Opens the editor")
+        }
+        .padding(.vertical, 6)
+    }
+
+    /// Booking rows with folded siblings have no checkbox: one tick can't mean two bookings.
+    @ViewBuilder private func checkbox(_ row: ItineraryRow) -> some View {
+        if row.folded.isEmpty {
+            Button { actions.toggleDone(row, plan.date) } label: {
+                Image(systemName: row.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(row.isDone ? DataKind.todo.color : Color.secondary)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(row.isDone ? "Done" : "Not done")
+            .accessibilityHint("Double-tap to change")
+        } else {
+            Color.clear.frame(width: 36, height: 1)
+        }
+    }
+
+    @ViewBuilder private func rowContent(_ row: ItineraryRow) -> some View {
+        let timed = ItineraryTime.display(row.activity.time)
+        let timeText = Text(timed ?? "All day")
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .foregroundStyle(timed != nil ? DataKind.itinerary.color : Color.secondary)
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                timeText
+                rowBody(row)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                timeText.frame(width: timeWidth, alignment: .trailing).padding(.top, 8)
+                rowBody(row)
+            }
+        }
+    }
+
+    private func rowBody(_ row: ItineraryRow) -> some View {
+        let kind: DataKind = row.isFromBooking ? .booking : .itinerary
+        let symbol = row.meal != nil ? "fork.knife" : ItineraryStyle.on(row.activity.title).icon
+        let sameAs = ItineraryDisplay.isSameAsAnotherDay(row.activity.notes)
+        return HStack(alignment: .top, spacing: 10) {
+            KindIconTile(kind, symbol: symbol, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.activity.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                if let loc = entry.activity.locationName?.nilIfBlank {
+                if let meal = row.meal {
+                    Text(meal.slot.label).font(.caption.weight(.semibold)).foregroundStyle(DataKind.itinerary.color)
+                }
+                Text(row.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(row.isDone ? Color.secondary : Color.primary)
+                    .strikethrough(row.isDone)
+                    .multilineTextAlignment(.leading)
+                if sameAs, let notes = row.activity.notes?.nilIfBlank {
+                    KindChip(.itinerary, notes, symbol: "arrow.triangle.2.circlepath")
+                }
+                if let loc = row.activity.locationName?.nilIfBlank {
                     Label(loc, systemImage: "mappin.and.ellipse")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let notes = entry.activity.notes?.nilIfBlank {
+                if !sameAs, let notes = row.activity.notes?.nilIfBlank {
                     Text(notes).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
                 }
             }
-            .padding(.top, 6)
-            .padding(.bottom, isLast ? 0 : 16)
-
             Spacer(minLength: 0)
         }
+    }
+
+    private func accessibilityText(_ row: ItineraryRow) -> String {
+        let when = ItineraryTime.display(row.activity.time) ?? "All day"
+        return "\(when), \(row.meal.map { "\($0.slot.label), " } ?? "")\(row.title)\(row.isDone ? ", done" : "")"
+    }
+
+    // MARK: Menu
+
+    @ViewBuilder private func menu(_ row: ItineraryRow, index: Int) -> some View {
+        Button("Edit", systemImage: "pencil") { actions.edit(row, plan.date) }
+        if row.folded.isEmpty {
+            Button(row.isDone ? "Mark not done" : "Mark done",
+                   systemImage: row.isDone ? "circle" : "checkmark.circle") { actions.toggleDone(row, plan.date) }
+        }
+        // A booking's own check-in / check-out follows its booking, so it never moves or copies.
+        if !row.isFromBooking {
+            if !moveTargets.isEmpty {
+                Menu("Move to day", systemImage: "calendar") {
+                    ForEach(moveTargets) { target in
+                        Button(target.label) { actions.moveToDay(row, target.date) }
+                    }
+                }
+            }
+            Button("Same as yesterday", systemImage: "arrow.uturn.backward") { actions.copy(row, plan.date, -1) }
+            Button("Same tomorrow", systemImage: "arrow.uturn.forward") { actions.copy(row, plan.date, 1) }
+        }
+        if index > 0 { Button("Move up", systemImage: "arrow.up") { actions.moveUp(row, plan.date) } }
+        if index < plan.rows.count - 1 { Button("Move down", systemImage: "arrow.down") { actions.moveDown(row, plan.date) } }
+        Button("Delete", systemImage: "trash", role: .destructive) { actions.delete(row) }
+    }
+}
+
+struct ItineraryMoveTarget: Identifiable {
+    let date: Date
+    let label: String
+    var id: Date { date }
+}
+
+/// The whole Itinerary section: header, day cards, and the write paths. Every write goes through
+/// the store's existing methods (`upsertActivity`, `reorderDay`, `deleteActivity`).
+struct ItinerarySection: View {
+    let store: TripDetailStore
+    let trip: Trip
+    /// Opens the activity editor (owned by `TripDetailView`, fold safe).
+    let edit: (ItineraryEditContext) -> Void
+
+    @State private var deleting: ItineraryRow?
+
+    init(store: TripDetailStore, trip: Trip, edit: @escaping (ItineraryEditContext) -> Void) {
+        self.store = store; self.trip = trip; self.edit = edit
+    }
+
+    private var plans: [ItineraryDayPlan] {
+        ItineraryDisplay.plans(groups: store.itineraryTimeline, reservations: store.reservations,
+                               tripStart: trip.departDate, tripEnd: trip.returnDate)
+    }
+
+    var body: some View {
+        let plans = self.plans
+        let todayKey = ItineraryDisplay.key(of: Date())
+        let existing = plans.map(\.date)
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(kind: .itinerary, title: trip.kind.isTravel ? "Itinerary" : "Schedule", add: {
+                edit(ItineraryEditContext(activity: nil, fromDayID: nil,
+                                          date: trip.departDate ?? store.itineraryTimeline.first?.date ?? Date()))
+            })
+
+            if !store.hasItinerary {
+                Text(trip.kind.isTravel ? "Plan a day-by-day schedule." : "Plan the schedule — when things happen.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding().horizonCard()
+            } else {
+                ForEach(plans) { plan in
+                    ItineraryDayTimeline(
+                        plan: plan,
+                        dayNumber: ItineraryDisplay.dayNumber(of: plan.date, tripStart: trip.departDate),
+                        isToday: plan.key == todayKey,
+                        moveTargets: ItineraryDisplay.moveTargets(tripStart: trip.departDate, tripEnd: trip.returnDate,
+                                                                  existing: existing, excluding: plan.date)
+                            .map { ItineraryMoveTarget(date: $0, label: targetLabel($0)) },
+                        actions: actions)
+                }
+            }
+        }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \($0.title)?" },
+                       message: { $0.folded.isEmpty ? "This can't be undone."
+                                                    : "Removes all \($0.allEntries.count) rows. This can't be undone." }) { row in
+            Task { for e in row.allEntries { await store.deleteActivity(id: e.activity.id, fromDayID: e.dayID) } }
+        }
+    }
+
+    private func targetLabel(_ date: Date) -> String {
+        let day = ItineraryDisplay.dayNumber(of: date, tripStart: trip.departDate).map { "Day \($0) · " } ?? ""
+        return day + date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+    }
+
+    private var actions: ItineraryRowActions {
+        ItineraryRowActions(
+            edit: { row, date in
+                edit(ItineraryEditContext(activity: row.activity, fromDayID: row.entry.dayID, date: date))
+            },
+            toggleDone: { row, date in
+                var a = row.activity
+                a.done = !(a.done ?? false)
+                Task { await store.upsertActivity(a, onDate: date, fromDayID: row.entry.dayID) }
+            },
+            moveToDay: { row, target in
+                var a = row.activity
+                a.sort = nil   // joins the new day at the end of any manual order
+                Task { await store.upsertActivity(a, onDate: target, fromDayID: row.entry.dayID) }
+            },
+            moveUp: { row, date in reorder(row, date: date, up: true) },
+            moveDown: { row, date in reorder(row, date: date, up: false) },
+            copy: { row, date, offset in
+                let target = ItineraryDisplay.shifted(date, byDays: offset)
+                let copy = ItineraryDisplay.copy(of: row.activity, dayOffset: offset)
+                Task { await store.upsertActivity(copy, onDate: target, fromDayID: nil) }
+            },
+            delete: { deleting = $0 },
+            addActivity: { date in edit(ItineraryEditContext(activity: nil, fromDayID: nil, date: date)) },
+            addMeal: { date, slot in
+                edit(ItineraryEditContext(activity: nil, fromDayID: nil, date: date, initialTitle: slot.titlePrefix))
+            })
+    }
+
+    /// Swaps a row with its neighbour on screen through the store's reorder path (which stores
+    /// explicit sort values and keeps the date in one row).
+    private func reorder(_ row: ItineraryRow, date: Date, up: Bool) {
+        guard let plan = plans.first(where: { $0.key == ItineraryDisplay.key(of: date) }),
+              let i = plan.rows.firstIndex(where: { $0.id == row.id }) else { return }
+        let j = up ? i - 1 : i + 1
+        guard plan.rows.indices.contains(j) else { return }
+        let other = plan.rows[j]
+        // Up: this row goes before the one above it. Down: the one below goes before this row.
+        let moving = up ? row : other
+        let before = up ? other : row
+        let ids = moving.allEntries.map { $0.activity.id.uuidString }
+        let target = before.entry.id
+        Task { await store.reorderDay(date: date, moving: ids, before: target) }
     }
 }
 
@@ -142,9 +364,10 @@ struct ItineraryActivityEditView: View {
     /// A new activity keeps one id for this editor, so a retry can't add it twice.
     @State private var newID = UUID()
 
-    init(store: TripDetailStore, activity: ItineraryActivity?, fromDayID: UUID?, initialDate: Date) {
+    init(store: TripDetailStore, activity: ItineraryActivity?, fromDayID: UUID?, initialDate: Date,
+         initialTitle: String? = nil) {
         self.store = store; self.activity = activity; self.fromDayID = fromDayID
-        _title = State(initialValue: activity?.title ?? "")
+        _title = State(initialValue: activity?.title ?? initialTitle ?? "")
         _date = State(initialValue: initialDate)
         let parsed = ItineraryTime.parse(activity?.time)
         // New activities default to timed (it's an itinerary); editing reflects

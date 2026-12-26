@@ -260,20 +260,10 @@ struct HomeView: View {
     }
 
     private func tripCountdownText(_ trip: Trip) -> String {
-        guard let depart = trip.departDate else { return "Someday" }
-        let cal = Calendar.current
-        let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                      to: cal.startOfDay(for: depart)).day ?? 0
-        if days > 1 { return "\(trip.name) in \(days) days" }
-        if days == 1 { return "Tomorrow!" }
-        if days == 0 { return "Today!" }
-        // Trip has departed — show return countdown if available.
-        if let ret = trip.returnDate {
-            let back = cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                          to: cal.startOfDay(for: ret)).day ?? 0
-            if back >= 0 { return back == 0 ? "Back today" : "Home in \(back) day\(back == 1 ? "" : "s")" }
-        }
-        return "Happening now"
+        if trip.departDate == nil { return "\(trip.name): \(trip.countdownText)" }
+        let text = trip.countdownText
+        return trip.countdownWording.isUnderWay || text == "Today" || text == "Tomorrow" || text == "Yesterday"
+            ? "\(trip.name): \(text)" : "\(trip.name) \(text)"
     }
 
     private var reservationsSection: some View {

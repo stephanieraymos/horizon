@@ -112,7 +112,7 @@ enum CountdownBuilder {
                 detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
                 badge: t.kind.label,
                 category: t.kind.isTravel ? .trips : .events,
-                daysAway: d, isHappeningNow: d < 0, daysUntilEnd: d < 0 ? end : nil,
+                daysAway: d, isHappeningNow: d < 0, daysUntilEnd: d <= 0 ? end : nil,
                 time: t.startTime, cover: t.coverPhotoURL?.nilIfBlank,
                 coverFocus: UnitPoint(x: t.coverFocusX, y: t.coverFocusY)))
         }

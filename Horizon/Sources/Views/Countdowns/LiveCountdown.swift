@@ -31,7 +31,7 @@ struct LiveCountdown: View {
                         .foregroundStyle(FamilyPalette.inkSecondary)
                         .multilineTextAlignment(.center)
                 } else if Calendar.current.isDate(target, inSameDayAs: now) {
-                    Text("It's today 🎉")
+                    Text("Today")
                         .font(.system(.title, design: .rounded).weight(.bold))
                         .foregroundStyle(tint)
                     if hasExactTime {
@@ -39,7 +39,7 @@ struct LiveCountdown: View {
                             .font(.caption).foregroundStyle(FamilyPalette.inkSecondary)
                     }
                 } else {
-                    Text("\(target.formatted(.relative(presentation: .named)))")
+                    Text(Self.pastWording(target, now: now))
                         .font(.system(.title2, design: .rounded).weight(.semibold))
                         .foregroundStyle(FamilyPalette.inkSecondary)
                 }
@@ -56,6 +56,13 @@ struct LiveCountdown: View {
 
     /// Calendar-aware split, so a daylight-saving change doesn't show "23 hours"
     /// the night the clocks move.
+    /// "Yesterday" / "N days ago" for a target on an earlier day (shared wording).
+    static func pastWording(_ target: Date, now: Date) -> String {
+        let cal = Calendar.current
+        return CountdownWording.describe(today: CountdownWording.ordinal(of: now, calendar: cal),
+                                         start: CountdownWording.ordinal(of: target, calendar: cal)).text
+    }
+
     static func parts(from now: Date, to target: Date) -> Parts {
         let c = Calendar.current.dateComponents([.day, .hour, .minute, .second], from: now, to: target)
         return Parts(days: max(c.day ?? 0, 0), hours: max(c.hour ?? 0, 0),

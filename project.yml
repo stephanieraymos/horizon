@@ -109,6 +109,7 @@ targets:
           - "*.entitlements"
       - path: Horizon/Sources/Widget/HorizonWidgetSnapshot.swift
       - path: Horizon/Sources/Shared/BrandColor.swift
+      - path: Horizon/Sources/Shared/CountdownWording.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stephanieraymos.horizon.widget

@@ -122,19 +122,14 @@ private func dateCategoryStyle(_ category: String?) -> (icon: String, color: Col
     }
 }
 
-/// "Today" / "Tomorrow" / "in N days" for the next ~two months, else nil.
+/// The shared countdown wording for a date still ahead ("Today", "in 12 days"), else nil.
 private func dateCountdownText(_ when: Date?) -> String? {
     guard let when else { return nil }
     let cal = Calendar.current
-    let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                  to: cal.startOfDay(for: when)).day ?? 0
-    switch days {
-    case ..<0:   return nil
-    case 0:      return "Today"
-    case 1:      return "Tomorrow"
-    case 2...60: return "in \(days) days"
-    default:     return nil
-    }
+    let today = CountdownWording.ordinal(of: Date(), calendar: cal)
+    let day = CountdownWording.ordinal(of: when, calendar: cal)
+    guard day >= today else { return nil }
+    return CountdownWording.describe(today: today, start: day).text
 }
 
 /// Featured card for the next upcoming date — a category-tinted gradient with a

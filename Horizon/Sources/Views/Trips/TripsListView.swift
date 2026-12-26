@@ -83,7 +83,7 @@ struct CountdownBadge: View {
 
     private var tint: Color {
         if trip.isSomeday { return .purple }
-        if trip.shortCountdownText == "Now" { return .green }
+        if trip.countdownWording.isUnderWay { return .green }
         if trip.isPast { return .secondary }
         return Theme.Colors.brand
     }

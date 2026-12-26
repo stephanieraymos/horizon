@@ -156,14 +156,14 @@ struct CountdownCard: View {
         TimelineView(.periodic(from: CountdownTick.origin, by: 1)) { context in
             let target = item.moment
             if item.isHappeningNow {
-                Text(CountdownFormat.longUnit(item).map { "Happening now · \($0)" } ?? "Happening now")
+                Text(CountdownFormat.phrase(item))
                     .font(.system(large ? .title2 : .title3, design: .rounded).weight(.bold))
             } else if target > context.date {
                 ClockDigits(parts: LiveCountdown.parts(from: context.date, to: target),
                             size: large ? 40 : 28,
                             digit: .white, colon: .white.opacity(0.6), label: .white.opacity(0.78))
             } else if Calendar.current.isDate(target, inSameDayAs: context.date) {
-                Text("It's today 🎉")
+                Text("Today")
                     .font(.system(large ? .title2 : .title3, design: .rounded).weight(.bold))
             } else {
                 // Only on a screen left open past its day; the next refresh drops it.

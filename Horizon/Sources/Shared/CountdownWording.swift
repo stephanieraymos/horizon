@@ -65,7 +65,18 @@ enum CountdownWording {
     }
 
     /// Civil-day ordinal of `date` in `calendar` (the day's position in its era).
+    ///
+    /// Not `calendar.ordinality(of: .day, in: .era, ...)`: measured, that rolls over at
+    /// UTC midnight whatever `calendar.timeZone` is (Los Angeles in summer flips to the
+    /// next day at 17:00 local, Tokyo at 09:00), so an evening booking landed on tomorrow.
+    /// Instead take the calendar's own local midnight, shift it by that zone's offset so
+    /// it reads as UTC midnight of the same civil date, and count days in a UTC calendar.
     static func ordinal(of date: Date, calendar: Calendar = .current) -> Int {
-        calendar.ordinality(of: .day, in: .era, for: date) ?? 0
+        let start = calendar.startOfDay(for: date)
+        let offset = calendar.timeZone.secondsFromGMT(for: start)
+        let utcMidnight = start.addingTimeInterval(TimeInterval(offset))
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0)!
+        return utc.ordinality(of: .day, in: .era, for: utcMidnight) ?? 0
     }
 }

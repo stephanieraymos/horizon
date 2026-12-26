@@ -48,7 +48,8 @@ final class HomeAgendaModelTests: XCTestCase {
         let m = model(trips: [hero, party],
                       events: [event("Race", in: 3)],
                       reservations: [reservation("Dinner", on: party, at: day(9, hour: 19))],
-                      dates: [date("Movie night", at: day(5, hour: 19))])
+                      dates: [date("Movie night", at: day(5, hour: 19))],
+                      tripMode: hero.id)   // the soonest plan (Party) would be the hero otherwise
         XCTAssertEqual(m.items.map(\.title), ["Race", "Movie night", "Party", "Dinner"])
         XCTAssertEqual(m.items.map(\.kind), [.countdown, .date, .plan, .reservation])
     }
@@ -160,7 +161,8 @@ final class HomeAgendaModelTests: XCTestCase {
         let party = trip("Party", from: 6)
         let m = model(trips: [t, party], events: [event("Race", in: 3)],
                       reservations: [reservation("Dinner", on: t, at: day(12, hour: 19))],
-                      dates: [date("Movie", at: day(4, hour: 20))])
+                      dates: [date("Movie", at: day(4, hour: 20))],
+                      tripMode: t.id)   // Party starts sooner, so without Trip Mode it would be the hero
         func titles(_ f: HomeAgendaFilter) -> [String] { m.sections(for: f, calendar: cal).flatMap(\.items).map(\.title) }
         XCTAssertEqual(titles(.trips), ["Party"])
         XCTAssertEqual(titles(.reservations), ["Dinner"])

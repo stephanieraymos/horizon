@@ -292,9 +292,8 @@ struct TripSetupSection: View {
     @ViewBuilder private var content: some View {
         // A failed or unfinished load shows nothing, never "0".
         if setup.hasLoaded, !counts.isEmpty || notice != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Trip setup", systemImage: "checklist")
-                    .font(.headline).foregroundStyle(Theme.Colors.brand)
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                SectionHeader(kind: .todo, title: "Trip setup")
                 if counts.vacation > 0 { line(.spectVacation, count: counts.vacation) }
                 if counts.habit > 0 { line(.orbitHabitSkip, count: counts.habit) }
                 if let trim = trimOffer { trimLine(trim) }
@@ -304,9 +303,9 @@ struct TripSetupSection: View {
                         .accessibilityLabel(notice)
                 }
             }
-            .padding()
+            .padding(Theme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .horizonCard()
             .accessibilityElement(children: .contain)
             .confirmationDialog(dialogTitle, isPresented: isPending, titleVisibility: .visible, presenting: pending) { item in
                 Button(confirmTitle(item), role: .destructive) { confirm(item) }

@@ -139,30 +139,57 @@ struct TripDetailView: View {
         }
     }
 
-    /// People, passport, overview rows | Trip Mode, Trip setup, weather.
+    /// Trip Mode, Next up, key facts | who's going (passport check on top), Trip setup, weather.
+    /// Stacked, that reads Trip Mode first, then Next up, facts, people, setup, weather.
     private var overviewTab: some View {
         TripColumnsLayout(allowsColumns: wantsColumns) {
             VStack(spacing: 20) {
-                // Trips keep the quick traveler avatars; parties/gatherings get a
-                // full RSVP guest list (invited → going/maybe/declined).
-                if current.kind.isTravel {
-                    travelersStrip
-                } else {
-                    AttendeesSection(tripID: current.id, familyID: current.familyID,
-                                     peopleLabel: current.kind.peopleLabel,
-                                     travelerNames: current.travelers ?? [])
-                }
-                if !passportWarnings.isEmpty { passportCallout }
-                overview
+                TripModeCard(trip: current)
+                nextUpCard
+                OverviewKeyFactsCard(facts: keyFacts)
             }
             VStack(spacing: 20) {
-                TripModeCard(trip: current)
+                peopleCards
                 TripSetupSection(trip: current)
                 TripWeatherSection(
                     trip: current,
                     destinationName: trips.destination(for: current)?.name ?? current.destination,
                     place: weatherPlace)
             }
+        }
+    }
+
+    /// Unknown is not empty: until the per-trip fetch has published, no "Next up" card is drawn.
+    @ViewBuilder private var nextUpCard: some View {
+        if detail.hasLoaded {
+            let items = OverviewModel.nextUp(todos: detail.todos, reservations: detail.reservations, today: Date())
+            let progress = OverviewModel.progress(packing: detail.packing, todos: detail.todos,
+                                                  includesPacking: current.kind.isTravel)
+            if !items.isEmpty || !progress.isEmpty {
+                OverviewNextUpCard(items: items, progress: progress,
+                                   openBooking: { viewingReservation = $0 },
+                                   openTodos: { select(.pack) })
+            }
+        }
+    }
+
+    /// Trips keep the quick traveler avatars; parties/gatherings get a full RSVP guest list
+    /// (invited → going/maybe/declined). The passport check sits at the top of the people card.
+    @ViewBuilder private var peopleCards: some View {
+        let notices = passportWarnings.map { PassportNotice(name: $0.name, expired: $0.warning == .expired) }
+        if current.kind.isTravel {
+            if !(current.travelers ?? []).isEmpty || !notices.isEmpty {
+                OverviewTravellersCard(names: current.travelers ?? [], notices: notices)
+            }
+        } else {
+            if !notices.isEmpty {
+                PassportCheckRow(notices: notices)
+                    .padding(Theme.Spacing.m)
+                    .horizonCard()
+            }
+            AttendeesSection(tripID: current.id, familyID: current.familyID,
+                             peopleLabel: current.kind.peopleLabel,
+                             travelerNames: current.travelers ?? [])
         }
     }
 
@@ -528,25 +555,6 @@ startTime: current.startTime,
         }
     }
 
-    private var passportCallout: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Passport check", systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.bold())
-                .foregroundStyle(.orange)
-            ForEach(passportWarnings, id: \.name) { w in
-                Text(w.warning == .expired
-                     ? "\(w.name)'s passport is expired."
-                     : "\(w.name)'s passport expires within 6 months of departure — some countries require 6 months' validity.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-    }
-
     // MARK: Cover upload
 
     /// The picker for "Add cover" (a flag set by the header's Button, never a picker under the
@@ -573,34 +581,22 @@ startTime: current.startTime,
 
     // MARK: Overview
 
-    @ViewBuilder
-    private var travelersStrip: some View {
-        if let travelers = current.travelers, !travelers.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(travelers, id: \.self) { name in
-                        VStack(spacing: 4) {
-                            PersonAvatar(name: name, avatarURL: family.members.first { $0.name == name }?.avatarURL, size: 44)
-                            Text(name.split(separator: " ").first.map(String.init) ?? name)
-                                .font(.caption).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
+    /// Destination, status, transportation (travel kinds) and budget, as before.
+    private var keyFacts: [OverviewFact] {
+        var out: [OverviewFact] = []
+        if let dest = destinationName {
+            out.append(OverviewFact(title: current.kind.locationLabel, value: dest,
+                                    symbol: "mappin.and.ellipse", kind: .place))
         }
-    }
-
-    private var overview: some View {
-        VStack(spacing: 0) {
-            if let dest = destinationName { row(current.kind.locationLabel, dest, "mappin.and.ellipse") }
-            row("Status", current.status.label(for: current.kind), current.status.systemImage(for: current.kind))
-            if current.kind.isTravel, let transport = current.transportation?.nilIfBlank {
-                row("Transportation", transport, "car")
-            }
-            if let budget = TripFormat.money(current.budget) { row("Budget", budget, "dollarsign.circle") }
+        out.append(OverviewFact(title: "Status", value: current.status.label(for: current.kind),
+                                symbol: current.status.systemImage(for: current.kind), kind: .itinerary))
+        if current.kind.isTravel, let transport = current.transportation?.nilIfBlank {
+            out.append(OverviewFact(title: "Transportation", value: transport, symbol: "car", kind: .booking))
         }
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        if let budget = TripFormat.money(current.budget) {
+            out.append(OverviewFact(title: "Budget", value: budget, symbol: "dollarsign.circle", kind: .money))
+        }
+        return out
     }
 
     // MARK: Reservations
@@ -789,18 +785,6 @@ startTime: current.startTime,
         Text(text).font(.callout).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding().background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func row(_ title: String, _ value: String, _ icon: String) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(.secondary)
-                Spacer()
-                Text(value).multilineTextAlignment(.trailing)
-            }
-            .padding(.horizontal).padding(.vertical, 12)
-            Divider().padding(.leading)
-        }
     }
 }
 

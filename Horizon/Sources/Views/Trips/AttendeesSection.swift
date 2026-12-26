@@ -123,6 +123,14 @@ struct AttendeesSection: View {
     private func avatarURL(_ a: TripAttendee) -> String? {
         a.memberID.flatMap { mid in family.members.first { $0.id == mid }?.avatarURL }
     }
+    /// The status is always spelled out (icon + text); colour only separates "answered yes/maybe"
+    /// (people kind) from "no answer / no" (secondary).
+    private func rsvpColor(_ s: RSVPStatus) -> Color {
+        switch s {
+        case .going, .maybe: DataKind.people.color
+        case .invited, .declined: Color.secondary
+        }
+    }
     private var summary: String {
         let going = store.attendees.filter { $0.status == .going }.count
         let invited = store.attendees.count
@@ -130,16 +138,10 @@ struct AttendeesSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(peopleLabel).font(.headline)
-                Spacer()
-                if !store.attendees.isEmpty {
-                    Text(summary).font(.caption).foregroundStyle(.secondary)
-                }
-                Button { showAdd = true } label: { Image(systemName: "plus.circle.fill") }
-                    .accessibilityLabel("Add \(peopleLabel.lowercased())")
-            }
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .people, title: peopleLabel,
+                          meta: store.attendees.isEmpty ? nil : summary,
+                          add: { showAdd = true })
 
             if store.attendees.isEmpty {
                 Text("No \(peopleLabel.lowercased()) yet — tap + to invite.")
@@ -162,13 +164,16 @@ struct AttendeesSection: View {
                             }
                         } label: {
                             Label(a.status.label, systemImage: a.status.systemImage)
-                                .font(.caption.weight(.medium)).foregroundStyle(a.status.color)
+                                .font(.caption.weight(.medium)).foregroundStyle(rsvpColor(a.status))
                         }
                     }
                     .padding(.vertical, 2)
                 }
             }
         }
+        .padding(Theme.Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
         .task {
             await family.refreshIfStale()
             // Resolve each traveler name to a shared `people` row, creating one for

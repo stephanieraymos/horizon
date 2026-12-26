@@ -114,14 +114,13 @@ struct TripModeCard: View {
     }
 
     private func card<Body: View>(@ViewBuilder _ body: () -> Body) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Trip Mode", systemImage: "airplane.departure")
-                .font(.headline).foregroundStyle(Theme.Colors.brand)
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .itinerary, title: "Trip Mode")
             body()
         }
-        .padding()
+        .padding(Theme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .horizonCard()
         .accessibilityElement(children: .contain)
         .confirmDelete(item: $confirmingEnd,
                        title: { _ in "End Trip Mode?" },

@@ -63,6 +63,7 @@ struct TripTabRail: View {
         // The proxy reaches the kit's inner ScrollView, so the selected chip can be brought into view.
         ScrollViewReader { proxy in
             rail
+                .clippedBesideVerticalBar()
                 .onAppear {
                     // Next turn: the chips aren't laid out yet at appear.
                     Task { @MainActor in proxy.scrollTo(selected.id, anchor: .center) }
@@ -97,5 +98,24 @@ struct TripTabRail: View {
             }
             .padding(.horizontal)
         }
+    }
+}
+
+extension View {
+    /// Keeps a horizontal scroller out from under the unfolded Duo's trailing strip, where the tab
+    /// icons float: a scroll view draws past its frame into the safe area. No change anywhere else.
+    @ViewBuilder func clippedBesideVerticalBar() -> some View {
+        if #available(iOS 27.1, *) { modifier(ClipBesideVerticalBar()) } else { self }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct ClipBesideVerticalBar: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    func body(content: Content) -> some View {
+        // The shape changes, not the view tree, so a fold keeps the scroller and its position.
+        content.clipShape(Rectangle().inset(by: verticalEdge != nil && horizontalSizeClass == .regular ? 0 : -1000))
     }
 }

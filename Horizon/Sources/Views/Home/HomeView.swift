@@ -49,10 +49,9 @@ struct HomeView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     /// True when the sidebar shell hosts Home: it has its own Settings row, so the
-    /// toolbar menu drops its Settings item.
-    @Environment(\.horizontalSizeClass) private var hSizeClass
-    @Environment(\.verticalSizeClass) private var vSizeClass
-    private var inSidebarShell: Bool { hSizeClass == .regular && vSizeClass == .regular }
+    /// toolbar menu drops its Settings item. Set by the shell itself, not inferred from size
+    /// classes: the unfolded Duo is regular x regular but gets the tab bar shell.
+    @Environment(\.inSidebarShell) private var inSidebarShell
 
     /// Reminders were scheduled for the nearest six bookings when Home read six; keep that
     /// (iOS holds 64 pending requests) now that the dashboard loads more for the agenda.
@@ -107,10 +106,11 @@ struct HomeView: View {
             // Readable width: one column caps at 672 so the dashboard is not an
             // iPhone screen pulled wide; two columns get a wider cap.
             .frame(maxWidth: useTwoColumns(model) ? HomeLayout.doubleColumnMax : HomeLayout.singleColumnMax)
-            .frame(maxWidth: .infinity)
-            // Never wider than the scroll view: one over-wide child must not widen (and so re-centre
-            // and clip) the whole page at accessibility sizes (redesign D1).
-            .containerRelativeFrame(.horizontal)
+            // Exactly the width offered: one over-wide child must not widen (and so re-centre and clip)
+            // the whole page at accessibility sizes (redesign D1). Not `containerRelativeFrame`: that
+            // is the full container width, side safe areas included, so on the unfolded Duo the page was
+            // wider than the space beside the trailing strip and its left edge was cut off.
+            .frame(minWidth: 0, maxWidth: .infinity)
         }
         .background(Theme.Colors.background)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }

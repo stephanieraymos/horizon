@@ -79,16 +79,15 @@ struct MainTabView: View {
     /// RootView so an account change can clear it.
     @Bindable var continuity: ShellContinuity
 
-    /// Any window that is regular in BOTH directions gets the sidebar shell (iPad,
-    /// Mac, and the iPhone Duo's inner display, which is a PHONE idiom at
-    /// regular x regular). Everything else is the AppShellKit tab bar. Size classes
-    /// only, never idiom or UIScreen: AppShellKit forces the phone tab bar for any
-    /// phone-idiom device (a Duo `UITabBarItem` crash workaround), so a wide phone
-    /// would otherwise get one stretched column. The sidebar shell is a
-    /// `NavigationSplitView`, not a `TabView`, so it avoids those crashes; the fold
-    /// itself is UNVERIFIED (needs a real Duo). Mirrors Canopy's `usesSidebar`.
+    /// iPad and Mac get the sidebar shell when regular in BOTH directions; everything
+    /// else is the AppShellKit tab bar. The unfolded iPhone Duo is regular x regular too
+    /// but is a PHONE: the system draws its tabs as icons in the trailing strip, so a
+    /// sidebar there only took 260 pt from the page. Same shell folded and unfolded, so a
+    /// fold never swaps shells; the wide layouts (Home's two columns, Plans' list beside
+    /// the plan) come from size classes, not from the shell.
     private var usesSidebar: Bool {
         hSizeClass == .regular && vSizeClass == .regular
+            && UIDevice.current.userInterfaceIdiom != .phone
     }
 
     private var tabSelection: Binding<String> {
@@ -447,6 +446,8 @@ private struct EditorAboveShell<Item>: ViewModifier {
 }
 
 extension EnvironmentValues {
+    /// True inside `HorizonSidebarShell` (iPad, Mac), which has its own Notes and Settings rows.
+    @Entry var inSidebarShell = false
     /// True where a `foldSafeSheet(aboveShell: nil)` may hand its sheet to
     /// `MainTabView`: set by a screen that is never inside a sheet (a plan pushed
     /// from a tab root), and reset to false inside every sheet, since a root

@@ -31,9 +31,6 @@ struct EventsBoardView: View {
         get { continuity.openTrip }
         nonmutating set { continuity.openTrip = newValue }
     }
-    private var openTripBinding: Binding<Trip?> {
-        Binding(get: { continuity.openTrip }, set: { continuity.openTrip = $0 })
-    }
 
     // One `newKind` sheet covers every plan kind (including Trip) — a second
     // isPresented sheet for the Trip case was a duplicate presentation where
@@ -99,50 +96,49 @@ startTime: trip.startTime,
                                    createdBy: family.currentMember?.userID)
     }
 
+    /// Which column a collapsed split view shows: the open plan, or the list. Back writes
+    /// `.sidebar`, which closes the plan; when wide the list is always on screen, so it keeps it.
+    private var compactColumn: Binding<NavigationSplitViewColumn> {
+        Binding(get: { openTrip == nil ? .sidebar : .detail },
+                set: { if $0 == .sidebar, !isRegularWidth { openTrip = nil } })
+    }
+
     // MARK: - Body
 
     // This tab owns its own navigation container (HorizonTab.ownsNavigation),
-    // so AppShell never wraps it: regular×regular gets a real NavigationSplitView
-    // (list beside detail); everything narrower keeps the familiar push. Both
-    // shapes share `openTrip` as the "current plan" — a push destination in the
-    // stack, a selection in the split view.
+    // so AppShell never wraps it. ONE NavigationSplitView at every width: list
+    // beside detail when wide, and the system collapses it to the familiar push
+    // when narrow. Never swap it for a NavigationStack on the size class: folding
+    // the Duo with a plan open then rebuilt the screen already pushed, and the
+    // plan's Back button and toolbar never appeared.
     var body: some View {
-        Group {
-            if isRegularWidth {
-                NavigationSplitView {
-                    contentColumn
-                } detail: {
-                    if let trip = openTrip {
-                        // TripDetailView owns a whole TripDetailStore plus edit/
-                        // reservation/cover-photo state seeded from `trip` at
-                        // init — without `.id()` switching plans in the list
-                        // would leave the previous plan's entire detail (and
-                        // its in-flight edits) on screen under the new one's
-                        // selected row.
-                        //
-                        // Its own NavigationStack so the plan's pushes (Notes,
-                        // packing, purchases) push inside the detail column, and
-                        // the `.id` is on the STACK so choosing another plan also
-                        // drops anything pushed for the previous one.
-                        NavigationStack {
-                            TripDetailView(trip: trip, editsAboveShell: true)
-                        }
-                        .id(trip.id)
-                    } else {
-                        ContentUnavailableView(
-                            "Select a plan",
-                            systemImage: "calendar",
-                            description: Text("Pick a trip or event from the list to see its details here."))
-                    }
-                }
-                .navigationSplitViewStyle(.balanced)
-            } else {
+        NavigationSplitView(preferredCompactColumn: compactColumn) {
+            contentColumn
+        } detail: {
+            if let trip = openTrip {
+                // TripDetailView owns a whole TripDetailStore plus edit/
+                // reservation/cover-photo state seeded from `trip` at
+                // init — without `.id()` switching plans in the list
+                // would leave the previous plan's entire detail (and
+                // its in-flight edits) on screen under the new one's
+                // selected row.
+                //
+                // Its own NavigationStack so the plan's pushes (Notes,
+                // packing, purchases) push inside the detail column, and
+                // the `.id` is on the STACK so choosing another plan also
+                // drops anything pushed for the previous one.
                 NavigationStack {
-                    contentColumn
-                        .navigationDestination(item: openTripBinding) { TripDetailView(trip: $0, editsAboveShell: true) }
+                    TripDetailView(trip: trip, editsAboveShell: true)
                 }
+                .id(trip.id)
+            } else {
+                ContentUnavailableView(
+                    "Select a plan",
+                    systemImage: "calendar",
+                    description: Text("Pick a trip or event from the list to see its details here."))
             }
         }
+        .navigationSplitViewStyle(.balanced)
         // Above the shell so a fold keeps the new plan's draft (horizon#9).
         .editorAboveShell($newKind) { k in .newTrip { Trip(familyID: $0, name: "", kind: k) } }
         // Above the shell: Places (and a new place's draft) survive a fold (horizon#9).
@@ -157,8 +153,7 @@ startTime: trip.startTime,
     }
 
     /// The list column — filter picker and the Upcoming/Past/Not-going sections.
-    /// A NavigationStack root on iPhone; the sidebar column of a
-    /// NavigationSplitView on regular width.
+    /// The split view's sidebar column; the root screen when it is collapsed.
     private var contentColumn: some View {
         content
             .navigationTitle("Plans")

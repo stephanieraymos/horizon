@@ -154,8 +154,12 @@ struct TripHeader: View {
     // MARK: Text blocks
 
     private var fullBlock: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-            HStack(spacing: 10) {
+        // At accessibility sizes the icon sits above the name, so long words are not hyphenated.
+        let titleLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.s))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            titleLayout {
                 KindIconTile(.place, symbol: trip.kind.systemImage, size: 40)
                 Text(trip.name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
             }

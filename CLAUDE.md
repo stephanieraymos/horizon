@@ -501,4 +501,5 @@ migration. The rule lives in ONE place, `Shared/TripSpend.swift` (pure, `TripSpe
 - **A full-row `Button` swallows the long-press `.draggable` needs** (packing list, shopping).
 - **The trip page is five tabs** (`TripPageTab`: overview, itinerary, pack, money, files) with a pinned rail and a quick-add
   bar in a bottom `safeAreaInset`; `TripDetailView` is the one owner of the bar's sheets.
+- At accessibility sizes stack leading icon tiles above the text (`AnyLayout`), and drop the line limits.
 - `ItineraryActivity` still drops JSON keys it does not know on any edit, and the column is shared with The Glade.

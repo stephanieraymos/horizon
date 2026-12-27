@@ -184,7 +184,13 @@ struct HomeTripModeSection: View {
     let today: [Reservation]
     let openBooking: (Reservation) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
+        // At accessibility sizes the tile stacks above the text, so the time gets the full width.
+        let rowLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.s))
+            : AnyLayout(HStackLayout(spacing: Theme.Spacing.s + 4))
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             TripModeCard(trip: trip)
             if !today.isEmpty {
@@ -195,14 +201,18 @@ struct HomeTripModeSection: View {
                     ForEach(today) { r in
                         Button { openBooking(r) } label: {
                             HStack(spacing: Theme.Spacing.s + 4) {
-                                KindIconTile(.booking, symbol: r.type.systemImage)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(r.title.isEmpty ? r.type.label : r.title)
-                                        .font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
-                                        .lineLimit(2).multilineTextAlignment(.leading)
-                                    if let at = r.startAt {
-                                        Text(at.formatted(.dateTime.hour().minute()))
-                                            .font(.subheadline).foregroundStyle(.secondary)
+                                rowLayout {
+                                    KindIconTile(.booking, symbol: r.type.systemImage)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(r.title.isEmpty ? r.type.label : r.title)
+                                            .font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
+                                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                            .multilineTextAlignment(.leading)
+                                        if let at = r.startAt {
+                                            Text(at.formatted(.dateTime.hour().minute()))
+                                                .font(.subheadline).foregroundStyle(.secondary)
+                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                        }
                                     }
                                 }
                                 Spacer(minLength: 0)

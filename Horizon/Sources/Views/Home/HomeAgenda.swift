@@ -12,16 +12,22 @@ struct HomeAgendaRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // At accessibility sizes the tile stacks above the text, so the text gets the full width.
+        let rowLayout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.s))
+            : AnyLayout(HStackLayout(spacing: Theme.Spacing.s + 4))
         Button { open(item) } label: {
             HStack(spacing: Theme.Spacing.s + 4) {
-                KindIconTile(item.dataKind, symbol: item.symbol)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
-                        .lineLimit(2).multilineTextAlignment(.leading)
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
-                    // At accessibility sizes the chip stacks under the title instead of squeezing it.
-                    if typeSize.isAccessibilitySize { chip.padding(.top, 2) }
+                rowLayout {
+                    KindIconTile(item.dataKind, symbol: item.symbol)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading)
+                        // At accessibility sizes the chip stacks under the title instead of squeezing it.
+                        if typeSize.isAccessibilitySize { chip.padding(.top, 2) }
+                    }
                 }
                 Spacer(minLength: Theme.Spacing.s)
                 if !typeSize.isAccessibilitySize { chip }

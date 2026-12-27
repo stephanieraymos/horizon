@@ -158,8 +158,8 @@ struct TripDetailView: View {
         }
     }
 
-    /// Wrap up (finished), Trip Mode, Today (under way), Next up, key facts | who's going (passport
-    /// check on top), Trip setup, weather, then a tile for every tool.
+    /// Wrap up (finished), Trip Mode, Today (under way), Next up, start clock (compact width, where
+    /// the header leaves it out), key facts | who's going (passport check on top), Trip setup, weather, then a tile for every tool.
     private var overviewTab: some View {
         let wrap = wrapUpRows
         return TripColumnsLayout(allowsColumns: wantsColumns) {
@@ -169,6 +169,7 @@ struct TripDetailView: View {
                 todayCard
                 // The wrap up already says what is left on a finished plan.
                 if wrap.isEmpty { nextUpCard }
+                startClockCard
                 OverviewKeyFactsCard(facts: keyFacts)
             }
             VStack(spacing: 20) {
@@ -181,6 +182,17 @@ struct TripDetailView: View {
                     .id(OverviewAnchor.weather)
                 toolTiles
             }
+        }
+    }
+
+    @ViewBuilder private var startClockCard: some View {
+        if horizontalSizeClass == .compact, TripStartClock.applies(to: current) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                TripStartClock(trip: current, onEditStartTime: { editingStartTime = true })
+            }
+            .padding(Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
         }
     }
 

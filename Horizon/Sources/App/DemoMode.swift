@@ -14,9 +14,6 @@ import AppShellKit
 enum DemoMode {
     static var isActive: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonDemo") }
 
-    /// `-HorizonShortHeader`: preview the shorter trip header on compact width.
-    static var shortHeader: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonShortHeader") }
-
     /// The seeded plans whose detail differs: "Sunday at the lake" (one day, nearly empty) and
     /// "Yosemite" (finished, with things left over). Ids are new each launch, so kept at seed.
     @MainActor private static var oneDayTripID: UUID?

@@ -6,6 +6,8 @@ import PhotosUI
 /// page (the banner is not a picker). With a cover, Reframe (Button) and Change (PhotosPicker) are
 /// separate pills with nothing layered under either. A one-day plan gets a compact header with a
 /// date tile. The cover's height scales with text size instead of a fixed 170 pt.
+/// Compact width gets a shorter header, so the tabs and the first card are on the first screen:
+/// the live clock and start time are a card on Overview there (`TripStartClock`).
 struct TripHeader: View {
     let trip: Trip
     let destination: String?
@@ -28,18 +30,10 @@ struct TripHeader: View {
     private var hasCover: Bool { trip.coverPhotoURL?.nilIfBlank != nil }
     private var isOneDay: Bool { TripHeaderRules.isOneDay(depart: trip.departDate, return: trip.returnDate) }
 
-    /// PREVIEW ONLY (`-HorizonShortHeader`, Debug, compact width): a shorter header so the tabs
-    /// and the first card are on the first screen. Release builds are never short.
-    private var isShort: Bool {
-        #if DEBUG
-        DemoMode.shortHeader && hSizeClass == .compact
-        #else
-        false
-        #endif
-    }
+    private var isCompactWidth: Bool { hSizeClass == .compact }
 
     var body: some View {
-        if isShort { shortHeader } else { fullHeader }
+        if isCompactWidth { shortHeader } else { fullHeader }
     }
 
     private var shortHeader: some View {
@@ -48,11 +42,10 @@ struct TripHeader: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(trip.name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
                 if trip.isSomeday {
+                    Text("No dates yet").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     Button("Add dates", action: onAddDates).buttonStyle(HorizonPrimaryButtonStyle())
                 } else {
-                    Text("\(trip.countdownText) · \(TripFormat.dateRange(trip.departDate, trip.returnDate))")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    shortWhen
                 }
                 avatars
                 if !hasCover { addCoverButton }
@@ -62,6 +55,28 @@ struct TripHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .horizonCard()
         }
+    }
+
+    /// Countdown and dates on one line, stacked at accessibility sizes.
+    private var shortWhen: some View {
+        let lines = typeSize.isAccessibilitySize
+            ? [trip.countdownText, shortDates]
+            : ["\(trip.countdownText) · \(shortDates)"]
+        return ForEach(lines, id: \.self) { line in
+            Text(line)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// One-day and finished plans keep the weekday and year: there the date itself is the point.
+    private var shortDates: String {
+        guard isOneDay || trip.isPast, let depart = trip.departDate else {
+            return TripFormat.dateRange(trip.departDate, trip.returnDate)
+        }
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()
+        guard !isOneDay, let ret = trip.returnDate else { return depart.formatted(style) }
+        return "\(depart.formatted(style)) – \(ret.formatted(style))"
     }
 
     private var fullHeader: some View {
@@ -86,7 +101,7 @@ struct TripHeader: View {
                              focus: UnitPoint(x: trip.coverFocusX, y: trip.coverFocusY)) {
             Color.secondary.opacity(0.12)
         }
-        .frame(height: isShort ? shortCoverHeight : isOneDay ? compactCoverHeight : coverHeight)
+        .frame(height: isCompactWidth ? shortCoverHeight : isOneDay ? compactCoverHeight : coverHeight)
         .frame(maxWidth: .infinity)
         // Adjust Cover previews at exactly this shape (see CoverCropView).
         .onGeometryChange(for: CGFloat.self) { $0.size.width / max($0.size.height, 1) } action: {
@@ -227,18 +242,8 @@ struct TripHeader: View {
         }
     }
 
-    /// A live clock to the second while the plan is still ahead, and the start time that makes it exact.
-    @ViewBuilder private var startRow: some View {
-        if let start = trip.startMoment, !trip.isPast, (trip.daysUntilDeparture ?? -1) >= 0 {
-            LiveCountdown(target: start, hasExactTime: trip.startTime != nil)
-            Button(action: onEditStartTime) {
-                Label(TimeOfDay.label(trip.startTime).map { "Starts at \($0)" } ?? "Add a start time",
-                      systemImage: "clock")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 44, alignment: .leading)
-            }
-            .buttonStyle(.borderless)
-        }
+    private var startRow: some View {
+        TripStartClock(trip: trip, onEditStartTime: onEditStartTime)
     }
 
     /// Travellers (trip kind): tap goes to Overview, where the people live.
@@ -261,6 +266,31 @@ struct TripHeader: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(trip.kind.peopleLabel): \(names.joined(separator: ", "))")
             .accessibilityHint("Shows the overview")
+        }
+    }
+}
+
+/// A live clock to the second while the plan is still ahead, and the start time that makes it exact.
+/// In the full header; on compact width, in a card on the Overview tab.
+struct TripStartClock: View {
+    let trip: Trip
+    let onEditStartTime: () -> Void
+
+    /// Nothing is drawn otherwise, so a host can skip its card.
+    static func applies(to trip: Trip) -> Bool {
+        trip.startMoment != nil && !trip.isPast && (trip.daysUntilDeparture ?? -1) >= 0
+    }
+
+    var body: some View {
+        if Self.applies(to: trip), let start = trip.startMoment {
+            LiveCountdown(target: start, hasExactTime: trip.startTime != nil)
+            Button(action: onEditStartTime) {
+                Label(TimeOfDay.label(trip.startTime).map { "Starts at \($0)" } ?? "Add a start time",
+                      systemImage: "clock")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
         }
     }
 }

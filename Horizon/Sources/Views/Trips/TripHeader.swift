@@ -57,14 +57,21 @@ struct TripHeader: View {
         }
     }
 
-    /// Countdown and dates on one line, stacked at accessibility sizes.
+    /// Countdown, dates and length on one line, stacked at accessibility sizes.
     private var shortWhen: some View {
-        let lines = typeSize.isAccessibilitySize
-            ? [trip.countdownText, shortDates]
-            : ["\(trip.countdownText) · \(shortDates)"]
+        let countdown = TripFormat.unbroken(trip.countdownText)
+        let parts = [countdown, shortDates, trip.lengthLabel.map(TripFormat.unbroken)].compactMap { $0 }
+        // Stacked, a range takes a line per date, and a date wider than the line shrinks
+        // instead of breaking inside itself.
+        let stacked = typeSize.isAccessibilitySize
+        let lines = stacked
+            ? parts.flatMap { $0.replacingOccurrences(of: "– ", with: "–\n").components(separatedBy: "\n") }
+            : [parts.joined(separator: "\u{00A0}· ")]
         return ForEach(lines, id: \.self) { line in
             Text(line)
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .lineLimit(stacked ? 1 : nil)
+                .minimumScaleFactor(stacked ? 0.6 : 1)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -72,11 +79,12 @@ struct TripHeader: View {
     /// One-day and finished plans keep the weekday and year: there the date itself is the point.
     private var shortDates: String {
         guard isOneDay || trip.isPast, let depart = trip.departDate else {
-            return TripFormat.dateRange(trip.departDate, trip.returnDate)
+            return TripFormat.dateRange(trip.departDate, trip.returnDate,
+                                        repeatMonth: typeSize.isAccessibilitySize)
         }
         let style = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()
-        guard !isOneDay, let ret = trip.returnDate else { return depart.formatted(style) }
-        return "\(depart.formatted(style)) – \(ret.formatted(style))"
+        guard !isOneDay, let ret = trip.returnDate else { return TripFormat.unbroken(depart.formatted(style)) }
+        return TripFormat.joined(depart.formatted(style), ret.formatted(style))
     }
 
     private var fullHeader: some View {
@@ -101,7 +109,7 @@ struct TripHeader: View {
                              focus: UnitPoint(x: trip.coverFocusX, y: trip.coverFocusY)) {
             Color.secondary.opacity(0.12)
         }
-        .frame(height: isCompactWidth ? shortCoverHeight : isOneDay ? compactCoverHeight : coverHeight)
+        .frame(height: isCompactWidth ? min(shortCoverHeight, 130) : isOneDay ? compactCoverHeight : coverHeight)
         .frame(maxWidth: .infinity)
         // Adjust Cover previews at exactly this shape (see CoverCropView).
         .onGeometryChange(for: CGFloat.self) { $0.size.width / max($0.size.height, 1) } action: {

@@ -205,7 +205,7 @@ struct ItineraryDayTimeline: View {
                     Text(notes).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

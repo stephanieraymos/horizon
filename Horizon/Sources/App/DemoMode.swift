@@ -201,6 +201,10 @@ enum DemoMode {
         }
     }
 
+    /// Home's seeded bookings, so each plan's detail snapshot holds the same rows (same ids):
+    /// Home's booking Edit looks the booking up on the plan.
+    @MainActor private static var homeReservations: [Reservation] = []
+
     /// Reservations for Home's agenda: a few across the seeded plans (Maui, Omakase night, Tahoe).
     /// `loading` / `failed` / `empty` leave the store as the state asks (empty: none).
     @MainActor
@@ -240,6 +244,7 @@ enum DemoMode {
                                   dueDate: cal.date(byAdding: .day, value: 1, to: today), sort: 0))
         }
         if state == .empty { rows = []; todos = [] }
+        homeReservations = rows
         dashboard.replaceForDemo(rows, todos: todos)
     }
 
@@ -277,16 +282,18 @@ enum DemoMode {
     /// What a trip's detail store shows in demo mode, in memory only: reservations and
     /// itinerary stops with real addresses (so the trip map has pins to geocode) and
     /// image documents (so Memories has a grid; the tiles stay placeholders, since
-    /// signed out there is no storage to load them from). Writes are not faked.
+    /// signed out there is no storage to load them from). Writes change only the store's arrays.
     @MainActor
     static func detailSnapshot(tripID: UUID) -> TripDetailStore.LoadSnapshot {
         let familyID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
+        // Ids derived from the trip, so a reload keeps the same rows (and the same dismissals).
+        func stable(_ n: UInt8) -> UUID { var u = tripID.uuid; u.15 ^= n; return UUID(uuid: u) }
         let reservations0 = [
-            Reservation(familyID: familyID, tripID: tripID, type: .lodging, title: "Lakeside Inn",
+            Reservation(id: stable(21), familyID: familyID, tripID: tripID, type: .lodging, title: "Lakeside Inn",
                         startAt: today, address: "4081 Lake Tahoe Blvd, South Lake Tahoe, CA", sort: 0),
-            Reservation(familyID: familyID, tripID: tripID, type: .dining, title: "Dinner at the pier",
+            Reservation(id: stable(22), familyID: familyID, tripID: tripID, type: .dining, title: "Dinner at the pier",
                         startAt: cal.date(byAdding: .hour, value: 19, to: today),
                         address: "1 Ski Run Blvd, South Lake Tahoe, CA", sort: 1),
         ]
@@ -295,11 +302,12 @@ enum DemoMode {
         let checkIn = cal.date(byAdding: .hour, value: 15, to: today)
         let checkOut = cal.date(byAdding: .hour, value: 11, to: cal.date(byAdding: .day, value: 3, to: today)!)
         let siblings = (0..<2).map { i in
-            Reservation(familyID: familyID, tripID: tripID, type: .lodging, title: "Harbor View Suites",
+            Reservation(id: stable(UInt8(23 + i)), familyID: familyID, tripID: tripID, type: .lodging,
+                        title: "Harbor View Suites",
                         startAt: checkIn, endAt: checkOut, address: "500 Harbor Way, South Lake Tahoe, CA",
                         notes: "Room \(i + 1)", sort: 2 + i)
         }
-        let reservations = reservations0 + siblings
+        let reservations = reservations0 + siblings + homeReservations.filter { $0.tripID == tripID }
         // The booking sync's own check-in rows for the two sibling suites (reservation ids), so the
         // hand-typed "Check-in" below is a visible duplicate to hide and the siblings fold to one line.
         let syncedCheckIns = siblings.map { r in
@@ -328,8 +336,6 @@ enum DemoMode {
         // uncovered, one with an exclude link (typed amount stays), one bank-only charge, and
         // a coffee the dedupe rule folds into its bank charge ("matched to bank").
         let me = UUID(uuidString: "00000000-0000-0000-0000-00000000A001")!
-        // Ids derived from the trip, so a reload keeps the same rows (and the same dismissals).
-        func stable(_ n: UInt8) -> UUID { var u = tripID.uuid; u.15 ^= n; return UUID(uuid: u) }
         let covered = Expense(id: stable(1), tripID: tripID, category: "Food", description: "Dinner at the pier",
                               amount: 50, spentOn: today)
         let uncovered = Expense(id: stable(2), tripID: tripID, category: "Activities", description: "Gondola tickets",

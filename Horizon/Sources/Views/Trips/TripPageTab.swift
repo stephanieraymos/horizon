@@ -60,6 +60,20 @@ struct TripTabRail: View {
     let select: (TripPageTab) -> Void
 
     var body: some View {
+        // The proxy reaches the kit's inner ScrollView, so the selected chip can be brought into view.
+        ScrollViewReader { proxy in
+            rail
+                .onAppear {
+                    // Next turn: the chips aren't laid out yet at appear.
+                    Task { @MainActor in proxy.scrollTo(selected.id, anchor: .center) }
+                }
+                .onChange(of: selected) { _, tab in
+                    withAnimation { proxy.scrollTo(tab.id, anchor: .center) }
+                }
+        }
+    }
+
+    private var rail: some View {
         TopPinnedHorizontalScrollView {
             HStack(spacing: Theme.Spacing.s) {
                 ForEach(tabs) { tab in

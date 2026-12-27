@@ -26,6 +26,19 @@ final class TripDetailStore {
     var tripPlaces: [TripPlace] = []
     var links: [EventLink] = []
     var isLoading = false
+    /// True once a load has published its core rows (reservations and itinerary). The trip page
+    /// shows a skeleton until then: unknown is not empty.
+    private(set) var hasLoaded = false
+    /// The first load(s) could not read the core rows and nothing has ever published. Cleared by
+    /// the next load; a later failure after a good load keeps the rows and never sets this.
+    private(set) var loadFailed = false
+    /// The newest load read the core rows (reservations and itinerary) and published them. False
+    /// while one runs, after one that failed or was beaten by a write. `loadFresh` reads it.
+    private(set) var lastLoadReadCore = false
+    /// The other collections a load has published at least once. Until then their empty array is
+    /// unknown, not "none" (the Overview shows no count for it).
+    enum Part: Hashable { case packing, documents, todos, tripPlaces, links, expenses }
+    private(set) var loadedParts: Set<Part> = []
     var errorMessage: String?
     /// Non-blocking note shown on the packing list when new items could not get
     /// their Orbit task because the family Packing list is missing or ambiguous.
@@ -78,6 +91,41 @@ final class TripDetailStore {
     /// Internal (not private) so tests can land a write mid-flight.
     func noteWrite() { writeCount += 1 }
 
+    /// `-HorizonDemo` (signed out): a write changes only what is on screen. True means "done,
+    /// don't call the server or reload". Always false in release.
+    private func appliedInDemo(_ apply: () -> Void = {}) -> Bool {
+        #if DEBUG
+        if DemoMode.isActive {
+            noteWrite()
+            apply()
+            return true
+        }
+        #endif
+        return false
+    }
+
+    /// Itinerary writes build a whole day row from `itinerary`, so two running at once (two quick
+    /// ticks, a tick and a Home booking save) would each start from the same stale copy and the
+    /// second would undo the first. They run one at a time, in order.
+    @ObservationIgnored private var itineraryLocked = false
+    @ObservationIgnored private var itineraryWaiters: [CheckedContinuation<Void, Never>] = []
+    private func withItineraryLock<T>(_ body: () async -> T) async -> T {
+        if itineraryLocked {
+            await withCheckedContinuation { itineraryWaiters.append($0) }
+        } else {
+            itineraryLocked = true
+        }
+        let result = await body()
+        if itineraryWaiters.isEmpty { itineraryLocked = false } else { itineraryWaiters.removeFirst().resume() }
+        return result
+    }
+
+    /// The itinerary as the server has it right now, or nil when it cannot be read.
+    private func freshItinerary() async -> [ItineraryDay]? {
+        if let fetchSnapshot { return await fetchSnapshot(self).itinerary }
+        return await fetchItinerary()
+    }
+
     /// A flight refetches at most this many times in all when writes keep landing
     /// while it is on the wire.
     static let maxFetchesPerFlight = 3
@@ -120,6 +168,8 @@ final class TripDetailStore {
         let task = Task { [weak self] in
             guard let self else { return }
             isLoading = true
+            lastLoadReadCore = false
+            if !hasLoaded { loadFailed = false }
             var published = false
             // A local write that lands while a fetch is on the wire means its rows
             // may predate the write: publishing them would undo what the write put
@@ -134,6 +184,13 @@ final class TripDetailStore {
                 guard generation == loadGeneration else { return }
                 if writesAtStart == writeCount {
                     apply(snapshot)
+                    if snapshot.reservations != nil, snapshot.itinerary != nil {
+                        hasLoaded = true
+                        lastLoadReadCore = true
+                        loadFailed = false
+                    } else if !hasLoaded {
+                        loadFailed = true
+                    }
                     published = true
                     break
                 }
@@ -151,6 +208,13 @@ final class TripDetailStore {
         }
         loadTask = task
         await task.value
+    }
+
+    /// A fresh read of the plan for a caller about to write from it (Home's booking edit and
+    /// delete): a new flight, never a join, and true only when it read the core rows.
+    func loadFresh() async -> Bool {
+        await load(joining: false)
+        return lastLoadReadCore
     }
 
     private func scheduleFollowUp() {
@@ -196,16 +260,17 @@ final class TripDetailStore {
     private func apply(_ s: LoadSnapshot) {
         if let v = s.reservations { reservations = v }
         if let v = s.itinerary { itinerary = v }
-        if let v = s.packing { packing = v }
-        if let v = s.documents { documents = v }
-        if let v = s.todos { todos = v }
-        if let v = s.tripPlaces { tripPlaces = v }
-        if let v = s.links { links = v }
+        if let v = s.packing { packing = v; loadedParts.insert(.packing) }
+        if let v = s.documents { documents = v; loadedParts.insert(.documents) }
+        if let v = s.todos { todos = v; loadedParts.insert(.todos) }
+        if let v = s.tripPlaces { tripPlaces = v; loadedParts.insert(.tripPlaces) }
+        if let v = s.links { links = v; loadedParts.insert(.links) }
         // Expenses and their splits publish together, or a split would point at
         // an expense that is not shown.
         if let v = s.expenses {
             expenses = v.items
             splits = v.splits
+            loadedParts.insert(.expenses)
             // Links only alongside expenses (a link whose expense is not shown would
             // read as bank-only and double count); a failed link fetch keeps the last.
             if let marks = s.bankMarks {
@@ -293,6 +358,7 @@ final class TripDetailStore {
     func addLink(title: String, url: String) async -> Bool {
         let cleanURL = url.trimmingCharacters(in: .whitespaces)
         guard !cleanURL.isEmpty else { return false }
+        if appliedInDemo({ links.insert(EventLink(tripID: tripID, title: title.trimmingCharacters(in: .whitespaces), url: cleanURL), at: 0) }) { return true }
         struct NewLink: Encodable {
             let user_id: String; let trip_id: String
             let title: String; let url: String; let type: [String]
@@ -315,6 +381,7 @@ final class TripDetailStore {
     }
 
     func deleteLink(_ link: EventLink) async {
+        if appliedInDemo({ links.removeAll { $0.id == link.id } }) { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("tm_links").delete()
                 .eq("id", value: link.id).select("id").execute().value
@@ -371,6 +438,10 @@ final class TripDetailStore {
 
     @discardableResult
     func saveTodo(_ todo: TripTodo) async -> Bool {
+        if appliedInDemo({
+            if let i = todos.firstIndex(where: { $0.id == todo.id }) { todos[i] = todo }
+            else { todos.append(todo) }
+        }) { return true }
         do {
             try await supabase.from("fam_trip_todos").upsert(todo).execute()
             noteWrite()
@@ -386,6 +457,7 @@ final class TripDetailStore {
         updated.done.toggle()
         noteWrite()
         if let i = todos.firstIndex(where: { $0.id == todo.id }) { todos[i] = updated }
+        if appliedInDemo() { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_trip_todos")
                 .update(["done": updated.done]).eq("id", value: todo.id).select("id").execute().value
@@ -398,6 +470,7 @@ final class TripDetailStore {
     }
 
     func deleteTodo(_ todo: TripTodo) async {
+        if appliedInDemo({ todos.removeAll { $0.id == todo.id } }) { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_trip_todos").delete()
                 .eq("id", value: todo.id).select("id").execute().value
@@ -431,6 +504,7 @@ final class TripDetailStore {
         }
         noteWrite()
         if let idx = expenses.firstIndex(where: { $0.id == e.id }) { expenses[idx] = updated }
+        if appliedInDemo() { return }
         do {
             let rows: [IDRow] = try await supabase.from("fam_trip_expenses")
                 .upsert(updated).select("id").execute().value
@@ -473,6 +547,11 @@ final class TripDetailStore {
     /// itinerary mirror that follows reports its own failure.
     @discardableResult
     func saveReservation(_ r: Reservation) async -> Bool {
+        // Demo: the booking only; its check-in / check-out rows aren't mirrored.
+        if appliedInDemo({
+            if let i = reservations.firstIndex(where: { $0.id == r.id }) { reservations[i] = r }
+            else { reservations.append(r) }
+        }) { return true }
         do {
             try await supabase.from("fam_reservations").upsert(r).execute()
         } catch {
@@ -501,6 +580,18 @@ final class TripDetailStore {
     private func syncLinkedExpense(matching: (Expense) -> Bool, present: Bool,
                                    configure: (inout Expense) -> Void) async {
         let existing = expenses.first(where: matching)
+        if appliedInDemo({
+            if present {
+                var e = existing ?? Expense(tripID: tripID, loggedBy: currentMember?.id, status: .purchased)
+                e.status = .purchased
+                configure(&e)
+                if let i = expenses.firstIndex(where: { $0.id == e.id }) { expenses[i] = e }
+                else { expenses.append(e) }
+            } else if let existing {
+                expenses.removeAll { $0.id == existing.id }
+                mirrorExpenseDeleted(existing.id)
+            }
+        }) { return }
         do {
             if present {
                 var e = existing ?? Expense(tripID: tripID, loggedBy: currentMember?.id, status: .purchased)
@@ -539,6 +630,10 @@ final class TripDetailStore {
     }
 
     func deleteReservation(_ r: Reservation) async {
+        if appliedInDemo({
+            reservations.removeAll { $0.id == r.id }
+            for i in itinerary.indices { itinerary[i].activities.removeAll { $0.reservationID == r.id } }
+        }) { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_reservations").delete()
                 .eq("id", value: r.id).select("id").execute().value
@@ -562,6 +657,18 @@ final class TripDetailStore {
     /// reservation id, so editing a reservation updates (not duplicates) them,
     /// and clearing its dates removes them. Days emptied by removal are deleted.
     func syncReservationToItinerary(_ r: Reservation) async {
+        await withItineraryLock { await syncReservationToItineraryLocked(r) }
+    }
+
+    private func syncReservationToItineraryLocked(_ r: Reservation) async {
+        // Rebuilds whole day rows, so it starts from the server's rows, never from a copy that
+        // may predate an activity added on the trip page or another device.
+        guard let fresh = await freshItinerary() else {
+            failed("update the itinerary", URLError(.cannotLoadFromNetwork))
+            return
+        }
+        noteWrite()
+        itinerary = fresh
         let cal = Calendar.current
         var desired: [(date: Date, activity: ItineraryActivity)] = []
         if let start = r.startAt {
@@ -580,6 +687,11 @@ final class TripDetailStore {
         }
 
         var days = itinerary
+        // The rows being replaced may hold keys another app wrote: carry them to the new ones.
+        let replaced = days.sorted { $0.dayDate < $1.dayDate }
+            .flatMap(\.activities).filter { $0.reservationID == r.id }
+        let carried = ItineraryEdit.carryingExtra(from: replaced, to: desired.map(\.activity))
+        for i in desired.indices { desired[i].activity = carried[i] }
         let hadReservation = Set(days.filter { $0.activities.contains { $0.reservationID == r.id } }.map(\.id))
         for i in days.indices { days[i].activities.removeAll { $0.reservationID == r.id } }
 
@@ -636,30 +748,17 @@ final class TripDetailStore {
     /// Every activity grouped by calendar day and sorted by time — the timeline
     /// display model. Merges duplicate day rows for the same date into one group.
     var itineraryTimeline: [ItineraryDayGroup] {
-        let cal = Calendar.current
-        var byDate: [Date: [ItineraryEntry]] = [:]
-        for day in itinerary {
-            let key = cal.startOfDay(for: day.dayDate)
-            for act in day.activities {
-                byDate[key, default: []].append(ItineraryEntry(activity: act, dayID: day.id))
-            }
-        }
-        return byDate.keys.sorted().map { date in
-            let all = byDate[date]!
-            // Once the day is manually ordered (any activity has a sort), honor
-            // that; otherwise fall back to chronological (time) order.
-            let manual = all.contains { $0.activity.sort != nil }
-            let entries = manual
-                ? all.sorted { ($0.activity.sort ?? .max) < ($1.activity.sort ?? .max) }
-                : all.sorted { ItineraryTime.sortValue($0.activity.time) < ItineraryTime.sortValue($1.activity.time) }
-            return ItineraryDayGroup(date: date, entries: entries)
-        }
+        ItineraryDisplay.timeline(days: itinerary)
     }
 
     /// Persists a manual reorder for a day: moves the dragged activities to sit
     /// just before `target`, assigns explicit sort indices, and consolidates the
     /// date's activities into a single row.
     func reorderDay(date: Date, moving draggedIDs: [String], before target: UUID) async {
+        await withItineraryLock { await reorderDayLocked(date: date, moving: draggedIDs, before: target) }
+    }
+
+    private func reorderDayLocked(date: Date, moving draggedIDs: [String], before target: UUID) async {
         let cal = Calendar.current
         guard let group = itineraryTimeline.first(where: { cal.isDate($0.date, inSameDayAs: date) }) else { return }
         var ordered = group.entries.map(\.activity)
@@ -683,6 +782,11 @@ final class TripDetailStore {
         let rows = itinerary.filter { cal.isDate($0.dayDate, inSameDayAs: date) }
         let day = ItineraryDay(id: rows.first?.id ?? UUID(), tripID: tripID,
                                dayDate: cal.startOfDay(for: date), activities: activities)
+        if appliedInDemo({
+            itinerary.removeAll { cal.isDate($0.dayDate, inSameDayAs: date) }
+            itinerary.append(day)
+            itinerary.sort { $0.dayDate < $1.dayDate }
+        }) { return }
         do {
             try await supabase.from("fam_trip_itinerary").upsert(day).execute()
             for extra in rows.dropFirst() {
@@ -700,6 +804,20 @@ final class TripDetailStore {
     /// its old row (deleting that row if it's now empty).
     @discardableResult
     func upsertActivity(_ activity: ItineraryActivity, onDate date: Date, fromDayID: UUID?) async -> Bool {
+        await withItineraryLock { await upsertActivityLocked(activity, onDate: date) }
+    }
+
+    /// Sets (or, with nil, flips) one activity's `done` where it stands: same row, same position, every other key kept
+    /// (an in-place edit, unlike `upsertActivity`, which re-appends). Writes only that day row.
+    @discardableResult
+    func setActivityDone(id: UUID, done: Bool?) async -> Bool {
+        await withItineraryLock { () -> Bool in
+            guard let change = ItineraryEdit.settingDone(in: itinerary, activityID: id, done: done) else { return true }
+            return await persist(days: change.days, affected: change.affected)
+        }
+    }
+
+    private func upsertActivityLocked(_ activity: ItineraryActivity, onDate date: Date) async -> Bool {
         let cal = Calendar.current
         var days = itinerary
         var affected = Set<UUID>()
@@ -729,12 +847,20 @@ final class TripDetailStore {
 
     @discardableResult
     func deleteActivity(id: UUID, fromDayID: UUID) async -> Bool {
+        await withItineraryLock { await deleteActivityLocked(id: id, fromDayID: fromDayID) }
+    }
+
+    private func deleteActivityLocked(id: UUID, fromDayID: UUID) async -> Bool {
         guard let i = itinerary.firstIndex(where: { $0.id == fromDayID }) else { return true }
         // Remove any expense mirrored from this activity's cost. The activity is
         // removed either way (the itinerary is not expense-gated); if the expense
         // delete is refused (someone else logged it, horizon#7) or fails, say so,
         // so a cost row left behind in the ledger is not a surprise.
-        if let linked = expenses.first(where: { $0.activityID == id }) {
+        if let linked = expenses.first(where: { $0.activityID == id }),
+           !appliedInDemo({
+               expenses.removeAll { $0.id == linked.id }
+               mirrorExpenseDeleted(linked.id)
+           }) {
             do {
                 let rows: [IDRow] = try await supabase.from("fam_trip_expenses")
                     .delete().eq("id", value: linked.id).select("id").execute().value
@@ -769,6 +895,7 @@ final class TripDetailStore {
     private func persist(days: [ItineraryDay], affected: Set<UUID>) async -> Bool {
         let upserts = days.filter { affected.contains($0.id) && !$0.activities.isEmpty }
         let deletes = days.filter { affected.contains($0.id) && $0.activities.isEmpty }
+        if appliedInDemo({ itinerary = days.filter { !(affected.contains($0.id) && $0.activities.isEmpty) } }) { return true }
         do {
             if !upserts.isEmpty { try await supabase.from("fam_trip_itinerary").upsert(upserts).execute() }
             for d in deletes { try await supabase.from("fam_trip_itinerary").delete().eq("id", value: d.id).execute() }
@@ -777,6 +904,10 @@ final class TripDetailStore {
             await load(joining: false)
             return false
         }
+        // Show the write at once, so the next itinerary write starts from it even if the reload
+        // below is slow or publishes nothing.
+        noteWrite()
+        itinerary = days.filter { !(affected.contains($0.id) && $0.activities.isEmpty) }
         await load(joining: false)
         return true
     }
@@ -794,6 +925,10 @@ final class TripDetailStore {
     func savePacking(_ item: PackingItem) async -> Bool {
         // Decided BEFORE the write: only a row that is new gets an Orbit task.
         let isNew = !packing.contains(where: { $0.id == item.id })
+        if appliedInDemo({
+            if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = item }
+            else { packing.append(item) }
+        }) { return true }
         do {
             try await supabase.from("fam_trip_packing").upsert(item).execute()
             // Optimistic local update — no full trip reload (that took seconds and
@@ -854,6 +989,7 @@ final class TripDetailStore {
         updated.checked.toggle()
         noteWrite()
         if let idx = packing.firstIndex(where: { $0.id == item.id }) { packing[idx] = updated }
+        if appliedInDemo() { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_trip_packing")
                 .update(["checked": updated.checked]).eq("id", value: item.id).select("id").execute().value
@@ -866,6 +1002,7 @@ final class TripDetailStore {
     }
 
     func deletePacking(_ item: PackingItem) async {
+        if appliedInDemo({ packing.removeAll { $0.id == item.id } }) { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_trip_packing").delete()
                 .eq("id", value: item.id).select("id").execute().value
@@ -929,6 +1066,14 @@ final class TripDetailStore {
         let oldSplits = splits(for: expense)
         let rewriteSplits = TripExpensePermission.shouldRewriteSplits(
             old: oldSplits, new: newSplits, isAdmin: currentMember?.isAdmin ?? false)
+        if appliedInDemo({
+            if let i = expenses.firstIndex(where: { $0.id == expense.id }) { expenses[i] = expense }
+            else { expenses.append(expense) }
+            if rewriteSplits {
+                splits.removeAll { $0.expenseID == expense.id }
+                splits.append(contentsOf: newSplits)
+            }
+        }) { return true }
         do {
             let rows: [IDRow] = try await supabase.from("fam_trip_expenses")
                 .upsert(expense).select("id").execute().value
@@ -961,6 +1106,11 @@ final class TripDetailStore {
     /// else's item) answers with no rows, and the row stays on screen.
     @discardableResult
     func deleteExpense(_ expense: Expense) async -> Bool {
+        if appliedInDemo({
+            expenses.removeAll { $0.id == expense.id }
+            splits.removeAll { $0.expenseID == expense.id }
+            mirrorExpenseDeleted(expense.id)
+        }) { return true }
         do {
             let rows: [IDRow] = try await supabase.from("fam_trip_expenses")
                 .delete().eq("id", value: expense.id).select("id").execute().value
@@ -1025,6 +1175,7 @@ final class TripDetailStore {
         let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
         let doc = TripDocument(familyID: familyID, tripID: tripID, kind: .link, url: normalized,
                                title: title?.nilIfBlank, createdBy: createdBy)
+        if appliedInDemo({ documents.insert(doc, at: 0) }) { return true }
         do {
             try await supabase.from("fam_trip_documents").insert(doc).execute()
             await load(joining: false)
@@ -1033,6 +1184,7 @@ final class TripDetailStore {
     }
 
     func deleteDocument(_ doc: TripDocument) async {
+        if appliedInDemo({ documents.removeAll { $0.id == doc.id } }) { return }
         do {
             let rows: [WrittenRow] = try await supabase.from("fam_trip_documents").delete()
                 .eq("id", value: doc.id).select("id").execute().value
@@ -1043,6 +1195,21 @@ final class TripDetailStore {
             noteWrite()
             documents.removeAll { $0.id == doc.id }
         } catch { failed("delete the document", error) }
+    }
+
+    /// Files an existing document (a screenshot) under a booking: sets its `reservation_id`.
+    /// Used by "Make this a booking" once the booking is saved. Reports its own failure.
+    @discardableResult
+    func attachDocument(_ doc: TripDocument, toReservation reservationID: UUID) async -> Bool {
+        do {
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_documents")
+                .update(["reservation_id": reservationID.uuidString.lowercased()])
+                .eq("id", value: doc.id).select("id").execute().value
+            try WrittenRows.require(rows)
+            noteWrite()
+            if let i = documents.firstIndex(where: { $0.id == doc.id }) { documents[i].reservationID = reservationID }
+            return true
+        } catch { failed("attach the screenshot to the booking", error); return false }
     }
 
     /// Copies the reusable sub-items (packing, shopping list, itinerary) to a new

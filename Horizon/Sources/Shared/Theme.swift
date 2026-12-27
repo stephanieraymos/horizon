@@ -1,4 +1,5 @@
 import SwiftUI
+import AppShellKit
 
 enum Theme {
     enum Colors {
@@ -12,24 +13,18 @@ enum Theme {
 
         static let brandAmber = Color(hex: "#F59E0B") ?? .orange
 
-        /// Card / row surface above the grouped background.
-        static var card: Color {
-            #if os(iOS)
-            Color(uiColor: .secondarySystemGroupedBackground)
-            #else
-            Color(nsColor: .controlBackgroundColor)
-            #endif
-        }
-        /// Page background behind cards.
-        static var background: Color {
-            #if os(iOS)
-            Color(uiColor: .systemGroupedBackground)
-            #else
-            Color(nsColor: .windowBackgroundColor)
-            #endif
-        }
+        /// Card / row surface above the grouped background. The ONE card fill (Vivid card).
+        static var card: Color { FamilyPalette.card }
+        /// Page background behind cards (Vivid ground).
+        static var background: Color { FamilyPalette.groundGrouped }
         /// Hairline border for cards.
         static let hairline = Color.primary.opacity(0.06)
+    }
+
+    /// Corner radii for the redesigned components: two plus the capsule.
+    enum Radius {
+        static let control: CGFloat = 10
+        static let card: CGFloat = 16
     }
 
     enum Spacing {

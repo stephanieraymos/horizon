@@ -489,3 +489,18 @@ migration. The rule lives in ONE place, `Shared/TripSpend.swift` (pure, `TripSpe
   scoped by the loaded expense ids. Undo (`restoreBankMatches`) sits behind a confirmationDialog and `.borderless`.
 - **"Count separately" is device-local** (`BankMatchDismissals`, UserDefaults keyed by account), never a DB
   write; a dismissed link is never re-merged. Undo lives in the expense summary (`restoreBankMatches`). Demo mode seeds one of each case (`DemoMode.detailSnapshot`).
+
+## Redesign (2026-12-25/26): traps paid for
+
+- **Never count days with `calendar.ordinality(of: .day, in: .era, for:)`.** It rolled over at UTC midnight whatever
+  `calendar.timeZone` said, so evening bookings, dates and due dates landed on tomorrow (after 5 pm Pacific in summer).
+  `CountdownWording.ordinal` now moves the civil date into a UTC calendar first. Test with a late-evening time.
+- **Itinerary writes rebuild whole day rows.** They run one at a time (`TripDetailStore.withItineraryLock`), and a booking
+  sync re-reads the server's itinerary first and refuses if it cannot. Any new caller from outside the trip page
+  (Home does) must load the plan fresh (`loadFresh()`) before editing or deleting.
+- **A full-row `Button` swallows the long-press `.draggable` needs** (packing list, shopping).
+- **The trip page is five tabs** (`TripPageTab`: overview, itinerary, pack, money, files) with a pinned rail and a quick-add
+  bar in a bottom `safeAreaInset`; `TripDetailView` is the one owner of the bar's sheets.
+- At accessibility sizes stack leading icon tiles above the text (`AnyLayout`), and drop the line limits.
+- `ItineraryActivity` keeps JSON keys it does not know in `extra` (Models/ItineraryDay.swift) and writes them back:
+  the column is shared with The Glade, so never drop `extra` when rebuilding an activity.

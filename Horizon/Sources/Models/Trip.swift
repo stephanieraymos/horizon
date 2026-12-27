@@ -167,36 +167,20 @@ struct Trip: Codable, Identifiable, Hashable {
         return "\(n + 1) days"
     }
 
-    /// Short human countdown for lists and the detail header.
-    var countdownText: String {
-        if isSomeday { return "Someday" }
-        guard let days = daysUntilDeparture else { return "" }
-        if let end = returnDate, days <= 0,
-           end.isOnOrAfter(Calendar.current.startOfDay(for: Date())) { return "Now" }
-        if days < 0 { return departDate.map { Self.yearFormatter.string(from: $0) } ?? "" }
-        if days == 0 { return "Today" }
-        if days == 1 { return "Tomorrow" }
-        if days < 30 { return "in \(days) days" }
-        let weeks = days / 7
-        if days < 60 { return "in \(weeks) weeks" }
-        let months = days / 30
-        return "in \(months) months"
+    /// The one countdown wording (Shared/CountdownWording): "in 12 days", "Day 2 of 3",
+    /// "Today", "Yesterday", "No dates yet". Used by the detail header and the list chips.
+    var countdownWording: CountdownWording.Result {
+        let cal = Calendar.current
+        return CountdownWording.describe(
+            today: CountdownWording.ordinal(of: Date(), calendar: cal),
+            start: departDate.map { CountdownWording.ordinal(of: $0, calendar: cal) },
+            end: returnDate.map { CountdownWording.ordinal(of: $0, calendar: cal) })
     }
 
-    /// Compact countdown for narrow list chips ("6 mo", "3 wk", "12 d"). The
-    /// detail header keeps the long `countdownText`.
-    var shortCountdownText: String {
-        if isSomeday { return "Someday" }
-        guard let days = daysUntilDeparture else { return "" }
-        if let end = returnDate, days <= 0,
-           end.isOnOrAfter(Calendar.current.startOfDay(for: Date())) { return "Now" }
-        if days < 0 { return departDate.map { Self.yearFormatter.string(from: $0) } ?? "" }
-        if days == 0 { return "Today" }
-        if days == 1 { return "Tomorrow" }
-        if days >= 60 { return "\(days / 30) mo" }
-        if days >= 30 { return "\(days / 7) wk" }
-        return "\(days) d"
-    }
+    var countdownText: String { countdownWording.text }
+
+    /// Same wording for narrow list chips (one wording everywhere, no abbreviations).
+    var shortCountdownText: String { countdownWording.text }
 
     static let yearFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "yyyy"; return f

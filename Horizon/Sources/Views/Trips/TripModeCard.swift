@@ -12,6 +12,8 @@ struct TripModeCard: View {
     @Environment(FamilyStore.self) private var family
     @Environment(TripModeStore.self) private var tripMode
     @State private var isWorking = false
+    /// Non-nil while "End Trip Mode?" is asking.
+    @State private var confirmingEnd: Bool?
 
     private var today: String { TripModeDay.key(for: Date()) }
 
@@ -74,7 +76,12 @@ struct TripModeCard: View {
             card {
                 Text("Day \(day) of \(total)").font(.subheadline.weight(.semibold))
                     .contentTransition(.numericText())
-                action("End Trip Mode", systemImage: "stop.circle") { await tripMode.endNow(trip) }
+                Button { confirmingEnd = true } label: {
+                    Label("End Trip Mode", systemImage: "stop.circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isWorking)
                 backToDates
             }
         case .followingInnerTrip:
@@ -107,15 +114,23 @@ struct TripModeCard: View {
     }
 
     private func card<Body: View>(@ViewBuilder _ body: () -> Body) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Trip Mode", systemImage: "airplane.departure")
-                .font(.headline).foregroundStyle(Theme.Colors.brand)
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .itinerary, title: "Trip Mode")
             body()
         }
-        .padding()
+        .padding(Theme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .horizonCard()
         .accessibilityElement(children: .contain)
+        .confirmDelete(item: $confirmingEnd,
+                       title: { _ in "End Trip Mode?" },
+                       message: { _ in "Trip Mode stops today for this trip." },
+                       confirmLabel: "End Trip Mode",
+                       action: { _ in
+                           guard !isWorking else { return }
+                           isWorking = true
+                           Task { _ = await tripMode.endNow(trip); isWorking = false }
+                       })
     }
 
     private func action(_ title: String, systemImage: String,

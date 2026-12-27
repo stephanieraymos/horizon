@@ -39,6 +39,7 @@ final class IntentLogicTests: XCTestCase {
         XCTAssertEqual(t.name, "Soon")
         XCTAssertEqual(away, 5)
         XCTAssertEqual(IntentLogic.nextTripDialog(.upcoming(t, daysAway: 5)), "Soon is in 5 days.")
+        XCTAssertEqual(IntentLogic.nextTripDialog(.upcoming(t, daysAway: 160)), "Soon is in 5 months.")
         XCTAssertEqual(IntentLogic.nextTripDialog(.upcoming(t, daysAway: 1)), "Soon is tomorrow.")
     }
 
@@ -49,7 +50,9 @@ final class IntentLogicTests: XCTestCase {
         }
         XCTAssertEqual(t.name, "Now")
         XCTAssertEqual(left, 3)
-        XCTAssertEqual(IntentLogic.nextTripDialog(.underway(t, daysLeft: 0)), "Now ends today.")
+        XCTAssertEqual(IntentLogic.nextTripDialog(.underway(t, daysLeft: 0), calendar: cal), "You're on Now, day 6 of 6.")
+        let mid = trip("Maui", day(2027, 3, 8), day(2027, 3, 10))
+        XCTAssertEqual(IntentLogic.nextTripDialog(.underway(mid, daysLeft: 1), calendar: cal), "You're on Maui, day 2 of 3.")
     }
 
     func testASameDayTripWithNoReturnIsUnderwayToday() {

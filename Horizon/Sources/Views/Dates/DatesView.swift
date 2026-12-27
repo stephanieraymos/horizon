@@ -1,4 +1,5 @@
 import SwiftUI
+import AppShellKit
 
 /// The Dates tab: date-night ideas → scheduled outings → rated memories.
 /// Stops map to the shared `fam_places` library.
@@ -11,45 +12,21 @@ struct DatesView: View {
     @State private var editing: DateNight?
     @State private var creating = false
     @State private var deleteFailed = false
+    /// The date waiting on "Delete?" (context menu; the editor has its own).
+    @State private var deleting: DateNight?
 
     // Bare root — AppShell owns this tab's NavigationStack.
     var body: some View {
-        Group {
-            if dates.dates.isEmpty {
-                emptyState
+        // Loading, failed and empty are three screens; unknown is never empty.
+        LoadStateView(state: loadState, retry: { Task { await dates.load() } }, empty: { emptyState }) {
+            if loadState == .loading {
+                ScrollView { SkeletonCards() }.scrollDisabled(true)
             } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            if !dates.upcoming.isEmpty {
-                                sectionHeader("Upcoming", systemImage: "heart.fill", color: .pink)
-                                if let hero = dates.upcoming.first {
-                                    card(hero) { HeroDateCard(date: hero, movie: movies.movie(hero.movieID)) }
-                                }
-                                ForEach(Array(dates.upcoming.dropFirst())) { d in
-                                    card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) }
-                                }
-                            }
-                            if !dates.ideas.isEmpty {
-                                sectionHeader("Ideas", systemImage: "lightbulb.fill", color: .yellow)
-                                    .padding(.top, 6)
-                                ForEach(dates.ideas) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
-                            }
-                            if !dates.past.isEmpty {
-                                sectionHeader("Memories", systemImage: "sparkles", color: Theme.Colors.brand)
-                                    .padding(.top, 6)
-                                ForEach(dates.past) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 10)
-                    }
-                    .background(Color(.systemGroupedBackground).ignoresSafeArea())
-                    .refreshable {
-                        await dates.load()
-                        await movies.resolve(ids: linkedMovieIDs, force: true)
-                    }
-                }
+                list
             }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(FamilyPalette.groundGrouped.ignoresSafeArea())
             .navigationTitle("Dates")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -70,8 +47,53 @@ struct DatesView: View {
             } message: {
                 Text(dates.error ?? "")
             }
-            .sheet(item: $editing) { DateNightEditView(existing: $0) }
-            .sheet(isPresented: $creating) { DateNightEditView(existing: nil) }
+            // Above the shell, so a fold keeps the editor and its draft (P-11).
+            .foldSafeSheet(item: $editing, aboveShell: true) { DateNightEditView(existing: $0) }
+            .foldSafeSheet(isPresented: $creating, aboveShell: true) { DateNightEditView(existing: nil) }
+            .confirmDelete(item: $deleting,
+                           title: { "Delete \"\($0.title)\"?" },
+                           message: { _ in "This date is removed for everyone in the family." },
+                           action: { d in Task { if await !dates.delete(d) { deleteFailed = true } } })
+    }
+
+    private var loadState: LoadState {
+        #if DEBUG
+        if let forced = DemoMode.forcedLoadState { return forced }
+        #endif
+        if !dates.hasLoaded { return dates.loadError.map { .failed($0) } ?? .loading }
+        return dates.dates.isEmpty ? .empty : .loaded
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if !dates.upcoming.isEmpty {
+                    sectionHeader("Upcoming", systemImage: "heart")
+                    if let hero = dates.upcoming.first {
+                        card(hero) { HeroDateCard(date: hero, movie: movies.movie(hero.movieID)) }
+                    }
+                    ForEach(Array(dates.upcoming.dropFirst())) { d in
+                        card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) }
+                    }
+                }
+                if !dates.ideas.isEmpty {
+                    sectionHeader("Ideas", systemImage: "lightbulb")
+                        .padding(.top, 6)
+                    ForEach(dates.ideas) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
+                }
+                if !dates.past.isEmpty {
+                    sectionHeader("Memories", systemImage: "sparkles")
+                        .padding(.top, 6)
+                    ForEach(dates.past) { d in card(d) { DateCard(date: d, movie: movies.movie(d.movieID)) } }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 10)
+        }
+        .refreshable {
+            await dates.load()
+            await movies.resolve(ids: linkedMovieIDs, force: true)
+        }
     }
 
     private var linkedMovieIDs: [UUID] { dates.dates.compactMap(\.movieID) }
@@ -81,15 +103,14 @@ struct DatesView: View {
             .buttonStyle(.plain)
             .contextMenu {
                 Button("Edit", systemImage: "pencil") { editing = d }
-                Button("Delete", systemImage: "trash", role: .destructive) {
-                    Task { if await !dates.delete(d) { deleteFailed = true } }
-                }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = d }
             }
     }
 
-    private func sectionHeader(_ title: String, systemImage: String, color: Color) -> some View {
+    private func sectionHeader(_ title: String, systemImage: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: systemImage).foregroundStyle(color)
+            Image(systemName: systemImage).foregroundStyle(DataKind.date.color)
+                .accessibilityHidden(true)
             Text(title).font(.title3.bold())
             Spacer()
         }
@@ -104,101 +125,81 @@ struct DatesView: View {
             Button { creating = true } label: {
                 Text("Add a date idea").fontWeight(.semibold)
             }
-            .buttonStyle(.borderedProminent).tint(.pink)
+            .buttonStyle(HorizonPrimaryButtonStyle())
         }
     }
 }
 
 // MARK: - Category styling
 
-/// Icon + accent color per date "vibe". Unknown/empty falls back to a warm pink.
+/// Icon per date "vibe"; every date wears the one date colour (colour means data, not vibe).
 private func dateCategoryStyle(_ category: String?) -> (icon: String, color: Color) {
+    let color = DataKind.date.color
     switch DateNightCategory(rawValue: category ?? "") {
-    case .dinner:    return ("fork.knife", .orange)
-    case .activity:  return ("figure.walk", .teal)
-    case .stayIn:    return ("sofa.fill", .indigo)
-    case .adventure: return ("mountain.2.fill", .green)
-    case .none:      return ("heart.fill", .pink)
+    case .dinner:    return ("fork.knife", color)
+    case .activity:  return ("figure.walk", color)
+    case .stayIn:    return ("sofa", color)
+    case .adventure: return ("mountain.2", color)
+    case .none:      return ("heart", color)
     }
 }
 
-/// "Today" / "Tomorrow" / "in N days" for the next ~two months, else nil.
+/// The shared countdown wording for a date still ahead ("Today", "in 12 days"), else nil.
 private func dateCountdownText(_ when: Date?) -> String? {
     guard let when else { return nil }
     let cal = Calendar.current
-    let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()),
-                                  to: cal.startOfDay(for: when)).day ?? 0
-    switch days {
-    case ..<0:   return nil
-    case 0:      return "Today"
-    case 1:      return "Tomorrow"
-    case 2...60: return "in \(days) days"
-    default:     return nil
-    }
+    let today = CountdownWording.ordinal(of: Date(), calendar: cal)
+    let day = CountdownWording.ordinal(of: when, calendar: cal)
+    guard day >= today else { return nil }
+    return CountdownWording.describe(today: today, start: day).text
 }
 
-/// Featured card for the next upcoming date — a category-tinted gradient with a
-/// countdown pill, so the "what's next" jumps out.
+/// Featured card for the next upcoming date: the card surface, the category and the shared
+/// countdown wording as chips, the title large. No fixed height, so Dynamic Type can grow it.
 private struct HeroDateCard: View {
     let date: DateNight
     let movie: DateMovie?
     private var style: (icon: String, color: Color) { dateCategoryStyle(date.category) }
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [style.color, style.color.opacity(0.6)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            LinearGradient(colors: [.clear, .black.opacity(0.28)],
-                           startPoint: .center, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Label(date.category ?? "Date", systemImage: style.icon)
-                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.white.opacity(0.22), in: Capsule())
-                    Spacer()
-                    if let cd = dateCountdownText(date.scheduledAt) {
-                        Text(cd).font(.caption.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.white.opacity(0.22), in: Capsule())
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                KindChip(.date, date.category ?? "Date", symbol: style.icon)
+                Spacer(minLength: 8)
+                if let cd = dateCountdownText(date.scheduledAt) {
+                    KindChip(.date, cd)
                 }
-                Spacer(minLength: 24)
-                HStack(alignment: .bottom, spacing: 12) {
-                    if let movie {
-                        MoviePoster(urlString: movie.posterURL, width: 56)
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                if let movie {
+                    MoviePoster(urlString: movie.posterURL, width: 56)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(date.title).font(.title2.bold()).foregroundStyle(FamilyPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let title = movie?.title(besides: date.title) {
+                        Label(title, systemImage: "film")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
                     }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(date.title).font(.title2.bold()).foregroundStyle(.white).lineLimit(2)
-                        if let title = movie?.title(besides: date.title) {
-                            Label(title, systemImage: "film")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .lineLimit(1)
-                        }
-                        if date.primaryLocationName != nil || date.scheduledAt != nil {
-                            HStack(spacing: 12) {
-                                if let loc = date.primaryLocationName {
-                                    Label(loc, systemImage: "mappin.and.ellipse").lineLimit(1)
-                                }
-                                if let when = date.scheduledAt {
-                                    Label(when.formatted(.dateTime.weekday(.abbreviated).hour().minute()),
-                                          systemImage: "clock")
-                                }
+                    if date.primaryLocationName != nil || date.scheduledAt != nil {
+                        FlowLayout(spacing: 12) {
+                            if let loc = date.primaryLocationName {
+                                Label(loc, systemImage: "mappin.and.ellipse")
                             }
-                            .font(.caption).foregroundStyle(.white.opacity(0.95))
-                            .padding(.top, 4)
+                            if let when = date.scheduledAt {
+                                Label(when.formatted(.dateTime.weekday(.abbreviated).hour().minute()),
+                                      systemImage: "clock")
+                            }
                         }
+                        .font(.caption).foregroundStyle(FamilyPalette.inkSecondary)
                     }
                 }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        // A poster plus a two-line title can need more than the plain card.
-        .frame(height: movie == nil ? 160 : nil)
-        .frame(minHeight: 160)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .shadow(color: style.color.opacity(0.35), radius: 10, x: 0, y: 5)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -213,11 +214,7 @@ private struct DateCard: View {
             if let movie {
                 MoviePoster(urlString: movie.posterURL, width: 46)
             } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12).fill(style.color.opacity(0.15))
-                    Image(systemName: style.icon).font(.title3).foregroundStyle(style.color)
-                }
-                .frame(width: 46, height: 46)
+                KindIconTile(.date, symbol: style.icon, size: 46)
             }
 
             VStack(alignment: .leading, spacing: 5) {
@@ -229,10 +226,7 @@ private struct DateCard: View {
                 }
                 FlowLayout(spacing: 6) {
                     if let cat = date.category {
-                        Text(cat).font(.caption2.weight(.medium))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(style.color.opacity(0.15), in: Capsule())
-                            .foregroundStyle(style.color)
+                        KindChip(.date, cat)
                     }
                     if let loc = date.primaryLocationName {
                         Label(loc, systemImage: "mappin.and.ellipse")
@@ -248,8 +242,7 @@ private struct DateCard: View {
             trailing.fixedSize()
         }
         .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 2)
+        .horizonCard()
     }
 
     @ViewBuilder private var trailing: some View {
@@ -259,7 +252,7 @@ private struct DateCard: View {
                     Image(systemName: i <= rating ? "star.fill" : "star").font(.caption2)
                 }
             }
-            .foregroundStyle(.orange)
+            .foregroundStyle(DataKind.date.color)
         } else if let when = date.scheduledAt {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(when.formatted(.dateTime.month(.abbreviated).day()))
@@ -300,6 +293,7 @@ struct DateNightEditView: View {
     @State private var movieID: UUID?
     @State private var pickingMovie = false
     @State private var deleteFailed = false
+    @State private var confirmingDelete: DateNight?
 
     // Location search sheet
     @State private var addingLocation = false
@@ -402,17 +396,17 @@ struct DateNightEditView: View {
                 }
                 if existing != nil {
                     Section {
-                        Button("Delete", role: .destructive) {
-                            if let existing {
-                                Task {
-                                    if await dates.delete(existing) { dismiss() } else { deleteFailed = true }
-                                }
-                            }
-                        }
+                        Button("Delete", role: .destructive) { confirmingDelete = existing }
                     }
                 }
             }
             .sheet(isPresented: $pickingMovie) { DateMoviePicker(selection: $movieID) }
+            .confirmDelete(item: $confirmingDelete,
+                           title: { "Delete \"\($0.title)\"?" },
+                           message: { _ in "This date is removed for everyone in the family." },
+                           action: { d in
+                               Task { if await dates.delete(d) { dismiss() } else { deleteFailed = true } }
+                           })
             .alert("Couldn't delete", isPresented: $deleteFailed) {
                 Button("OK", role: .cancel) {}
             } message: {

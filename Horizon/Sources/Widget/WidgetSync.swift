@@ -26,9 +26,9 @@ enum WidgetSync {
             case .countdown(let e):
                 link = DeepLinkRouter.link(forEvent: e.id)?.absoluteString
                 endDay = nil
-            case .birthday:
-                // Synthesized from People: no row for a deep link to open.
-                link = nil
+            case .birthday(let e):
+                // Synthesized from People (its id is the member's): opens the birthday detail.
+                link = DeepLinkRouter.link(forBirthdayOf: e.id)?.absoluteString
                 endDay = nil
             }
             return HorizonWidgetSnapshot.Item(

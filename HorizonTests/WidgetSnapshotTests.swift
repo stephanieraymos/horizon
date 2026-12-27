@@ -68,11 +68,20 @@ final class WidgetSnapshotTests: XCTestCase {
     }
 
     func testLabels() {
-        XCTAssertEqual(HorizonWidgetSnapshot.labels(daysAway: -3, daysLeft: 0).big, "Last day")
-        XCTAssertEqual(HorizonWidgetSnapshot.labels(daysAway: -3, daysLeft: 0).caption, "Under way")
-        XCTAssertEqual(HorizonWidgetSnapshot.labels(daysAway: -1, daysLeft: 1).caption, "day left")
-        XCTAssertEqual(HorizonWidgetSnapshot.labels(daysAway: 0, daysLeft: nil).big, "Today")
-        XCTAssertEqual(HorizonWidgetSnapshot.labels(daysAway: 5, daysLeft: nil).caption, "days to go")
+        typealias S = HorizonWidgetSnapshot
+        // Under way: "Day N" / "of M" (daysAway <= 0, daysLeft = days to the end).
+        XCTAssertEqual(S.labels(daysAway: 0, daysLeft: 2).big, "Day 1")
+        XCTAssertEqual(S.labels(daysAway: -1, daysLeft: 1).big, "Day 2")
+        XCTAssertEqual(S.labels(daysAway: -1, daysLeft: 1).caption, "of 3")
+        XCTAssertEqual(S.labels(daysAway: -2, daysLeft: 0).big, "Day 3")
+        XCTAssertEqual(S.labels(daysAway: -2, daysLeft: 0).caption, "of 3")
+        XCTAssertEqual(S.labels(daysAway: 0, daysLeft: nil).big, "Today")
+        XCTAssertEqual(S.labels(daysAway: 0, daysLeft: nil).caption, "")
+        XCTAssertEqual(S.labels(daysAway: 1, daysLeft: nil).big, "Tomorrow")
+        let far = S.labels(daysAway: 69, daysLeft: nil)
+        XCTAssertEqual([far.prefix, far.big, far.caption], ["in", "69", "days"])
+        let months = S.labels(daysAway: 160, daysLeft: nil)
+        XCTAssertEqual([months.prefix, months.big, months.caption], ["in", "5", "months"])
     }
 
     func testAccountPublishGate() {

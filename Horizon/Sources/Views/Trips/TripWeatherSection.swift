@@ -39,16 +39,13 @@ struct TripWeatherSection: View {
 
     var body: some View {
         if let target, let depart = departDate {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Weather").font(.title3.bold())
-                    Spacer()
-                    if let resolvedName {
-                        Text(resolvedName).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                SectionHeader(kind: .weather, title: "Weather", meta: resolvedName)
                 content
             }
+            .padding(Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
             .task(id: "\(target.query)|\(target.lat ?? 0)|\(depart.timeIntervalSince1970)|\(returnDate?.timeIntervalSince1970 ?? 0)") {
                 await load(target: target, depart: depart)
             }
@@ -78,7 +75,6 @@ struct TripWeatherSection: View {
         Text(text)
             .font(.callout).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding().background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func dayCard(_ day: DailyWeather) -> some View {
@@ -90,33 +86,28 @@ struct TripWeatherSection: View {
             Text("\(Int(day.tempMin.rounded()))°").font(.caption).foregroundStyle(.secondary)
             if let pop = day.precipProbability, pop >= 20 {
                 Label("\(pop)%", systemImage: "drop.fill")
-                    .font(.caption2).foregroundStyle(.blue)
+                    .font(.caption2).foregroundStyle(DataKind.weather.color)
                     .labelStyle(.titleAndIcon)
             }
         }
         .frame(width: 66)
         .padding(.vertical, 10)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(DataKind.weather.tint, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
     }
 
     private func load(target: (name: String, lat: Double?, lon: Double?, query: String), depart: Date) async {
         phase = .loading
         days = []
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        let windowEnd = cal.date(byAdding: .day, value: WeatherService.forecastWindowDays, to: today) ?? today
-        let departDay = cal.startOfDay(for: depart)
-        let returnDay = cal.startOfDay(for: returnDate ?? depart)
-
+        // Day window on civil-day ordinals (OverviewModel), never a Date comparison or max/min.
+        let window = OverviewModel.weatherWindow(depart: depart, return: returnDate, now: Date(),
+                                                 windowDays: WeatherService.forecastWindowDays)
         // A fully-past trip has no forecast — show the historical archive for the
         // actual trip dates instead of collapsing to a single (today) day.
-        let isPast = returnDay < today
-        if !isPast {
-            guard departDay.isOnOrBefore(windowEnd) else { phase = .tooFar; return }
-        }
+        let isPast = window.isPast
+        if window.tooFar { phase = .tooFar; return }
 
-        let start = isPast ? departDay : max(today, departDay)
-        let end = isPast ? returnDay : min(returnDay, windowEnd)
+        let start = window.start
+        let end = window.end
         let locID = target.lat.map { "\($0),\(target.lon ?? 0)" } ?? target.query.lowercased()
         let key = cacheKey(locID: locID, start: start, end: end)
 
@@ -142,8 +133,8 @@ struct TripWeatherSection: View {
         guard let lat, let lon else { phase = .empty; return }
 
         let result = isPast
-            ? await WeatherService.dailyHistory(latitude: lat, longitude: lon, start: start, end: max(start, end))
-            : await WeatherService.dailyForecast(latitude: lat, longitude: lon, start: start, end: max(start, end))
+            ? await WeatherService.dailyHistory(latitude: lat, longitude: lon, start: start, end: end)
+            : await WeatherService.dailyForecast(latitude: lat, longitude: lon, start: start, end: end)
         if Task.isCancelled { return }
         resolvedName = name
         days = result

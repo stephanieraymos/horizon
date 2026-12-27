@@ -7,6 +7,10 @@ struct ReservationEditView: View {
     @Environment(FamilyStore.self) private var family
     @Environment(\.dismiss) private var dismiss
 
+    /// A screenshot already on the plan that becomes this booking's confirmation screenshot on
+    /// save ("Make this a booking", redesign T6). Nil for every other entry.
+    var attachingDocument: TripDocument?
+
     @State private var draft: Reservation
     @State private var hasStart: Bool
     @State private var hasEnd: Bool
@@ -21,13 +25,15 @@ struct ReservationEditView: View {
     @State private var searchingLocation = false
     @State private var screenshotItems: [PhotosPickerItem] = []
     @State private var uploadingShots = false
+    @State private var deletingScreenshot: TripDocument?
 
     /// Screenshots attached to this reservation.
     private var screenshots: [TripDocument] {
         detail.documents.filter { $0.reservationID == draft.id && $0.isImage }
     }
 
-    init(reservation: Reservation) {
+    init(reservation: Reservation, attachingDocument: TripDocument? = nil) {
+        self.attachingDocument = attachingDocument
         _draft = State(initialValue: reservation)
         _hasStart = State(initialValue: reservation.startAt != nil)
         _hasEnd = State(initialValue: reservation.endAt != nil)
@@ -132,7 +138,7 @@ struct ReservationEditView: View {
                                     .frame(width: 84, height: 84)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .contextMenu {
-                                        Button("Delete", role: .destructive) { Task { await detail.deleteDocument(doc) } }
+                                        Button("Delete", role: .destructive) { deletingScreenshot = doc }
                                     }
                                 }
                             }
@@ -147,6 +153,11 @@ struct ReservationEditView: View {
                 } footer: {
                     Text("Attach photos of your booking confirmation.")
                 }
+            }
+            .confirmDelete(item: $deletingScreenshot,
+                           title: { _ in "Delete this screenshot?" },
+                           message: { _ in "This can't be undone." }) { doc in
+                Task { await detail.deleteDocument(doc) }
             }
             .navigationTitle(draft.title.isEmpty ? "New \(draft.type.label)" : "Edit")
             .onAppear {
@@ -253,6 +264,8 @@ struct ReservationEditView: View {
         // A failed save keeps the editor and its draft up (the store reports why).
         guard await detail.saveReservation(draft) else { isSaving = false; return }
         await detail.syncReservationExpense(draft, log: logExpense, payer: family.currentMember?.id)
+        // The booking is saved, so the screenshot can point at it. A failure is reported by the store.
+        if let attachingDocument { await detail.attachDocument(attachingDocument, toReservation: draft.id) }
         dismiss()
     }
 }

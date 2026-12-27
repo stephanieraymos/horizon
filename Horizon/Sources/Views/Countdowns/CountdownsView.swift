@@ -52,6 +52,8 @@ struct CountdownsView: View {
     }
     @State private var showPast = false
     @State private var search = ""
+    /// The countdown waiting on "Delete?" (swipe and context menu both set it).
+    @State private var deleting: FamilyEvent?
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", countdowns = "Countdowns", trips = "Trips", events = "Events"
@@ -94,16 +96,25 @@ struct CountdownsView: View {
             .padding(.horizontal)
             .padding(.vertical, 10)
 
+            // Loading, failed and empty are three screens; unknown is never empty.
             // Past countdowns keep the list up even when nothing is ahead —
             // the empty state would otherwise leave them unreachable.
-            if items.isEmpty && pastCountdowns.isEmpty && !search.isEmpty {
-                ContentUnavailableView.search
-            } else if items.isEmpty && pastCountdowns.isEmpty {
-                emptyState
-            } else {
-                list(items)
+            let state = loadState(isEmpty: items.isEmpty && pastCountdowns.isEmpty && search.isEmpty)
+            LoadStateView(state: state, retry: reload, empty: { emptyState }) {
+                if state == .loading {
+                    ScrollView { SkeletonCards() }.scrollDisabled(true)
+                } else if items.isEmpty && pastCountdowns.isEmpty {
+                    ContentUnavailableView.search
+                } else {
+                    list(items)
+                }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \"\($0.title)\"?" },
+                       message: { _ in "This countdown is removed for everyone in the family." },
+                       action: { e in Task { await events.delete(e) } })
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(FamilyPalette.groundGrouped)
@@ -152,6 +163,31 @@ struct CountdownsView: View {
         }
     }
 
+    // MARK: - Load state
+
+    /// Unknown is not empty: until BOTH stores have loaded once the screen is loading (or failed, if a
+    /// load errored); after that a refresh that fails keeps what is shown.
+    private func loadState(isEmpty: Bool) -> LoadState {
+        #if DEBUG
+        if let forced = DemoMode.forcedLoadState { return forced }
+        #endif
+        if !(trips.hasLoaded && events.hasLoaded) {
+            if trips.lastLoadFailure != nil || events.lastLoadFailure != nil {
+                return .failed(trips.loadError ?? events.error ?? "Couldn't load your countdowns.")
+            }
+            return .loading
+        }
+        return isEmpty ? .empty : .loaded
+    }
+
+    private func reload() {
+        Task {
+            await trips.load(joining: false)
+            await events.load(joining: false)
+            await family.refreshIfStale()
+        }
+    }
+
     // MARK: - List
 
     private struct Bucket: Identifiable {
@@ -171,7 +207,7 @@ struct CountdownsView: View {
             else if i.daysAway <= 31 { month.append(i) }
             else { later.append(i) }
         }
-        return [Bucket(id: "now", title: "Happening now", items: now),
+        return [Bucket(id: "now", title: "Under way", items: now),
                 Bucket(id: "today", title: "Today", items: today),
                 Bucket(id: "week", title: "This week", items: week),
                 Bucket(id: "month", title: "This month", items: month),
@@ -234,12 +270,10 @@ struct CountdownsView: View {
                 .contextMenu {
                     Button("Edit countdown", systemImage: "pencil") { editing = e }
                     Button("Plan something around it…", systemImage: "calendar.badge.plus") { planFrom = e }
-                    Button("Delete", systemImage: "trash", role: .destructive) {
-                        Task { await events.delete(e) }
-                    }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
                 }
                 .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) { Task { await events.delete(e) } } label: {
+                    Button(role: .destructive) { deleting = e } label: {
                         Label("Delete", systemImage: "trash")
                     }
                 }
@@ -281,7 +315,13 @@ struct CountdownsView: View {
                 ForEach(pastCountdowns) { e in
                     Button { pushedCountdown.wrappedValue = .countdown(e) } label: {
                         HStack(spacing: 12) {
-                            Text(e.emoji?.nilIfBlank ?? "⏳").font(.title3)
+                            // Her own emoji, when she typed one; else the hourglass line icon.
+                            if let emoji = e.emoji?.nilIfBlank {
+                                Text(emoji).font(.title3)
+                            } else {
+                                Image(systemName: "hourglass").font(.title3)
+                                    .foregroundStyle(DataKind.countdown.color)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(e.title).foregroundStyle(FamilyPalette.ink)
                                 Text(CountdownFormat.date(e.eventDate))
@@ -408,27 +448,22 @@ struct CountdownNumber: View {
 }
 
 enum CountdownFormat {
-    static func value(_ item: Countdown) -> String {
-        if item.isHappeningNow { return "Now" }
-        if item.daysAway == 0 { return "Today" }
-        return "\(item.daysAway)"
+    /// The shared wording for this item (Shared/CountdownWording).
+    static func wording(_ item: Countdown) -> CountdownWording.Result {
+        CountdownWording.describe(daysAway: item.daysAway, daysLeft: item.daysUntilEnd)
     }
 
+    /// The big figure: "69", "Today", "Day 2".
+    static func value(_ item: Countdown) -> String { wording(item).number }
+
+    /// The small line under it: "days", "of 3", nil for a bare word.
     static func shortUnit(_ item: Countdown) -> String? {
-        if item.isHappeningNow {
-            return item.daysUntilEnd.map { $0 <= 0 ? "ends today" : "\($0)d left" }
-        }
-        if item.daysAway == 0 { return nil }
-        return item.daysAway == 1 ? "day" : "days"
+        let w = wording(item)
+        return [w.prefix, w.unit].compactMap { $0 }.joined(separator: " ").nilIfBlank
     }
 
-    static func longUnit(_ item: Countdown) -> String? {
-        if item.isHappeningNow {
-            return item.daysUntilEnd.map { $0 <= 0 ? "ends today" : "\($0) day\($0 == 1 ? "" : "s") left" }
-        }
-        if item.daysAway == 0 { return nil }
-        return item.daysAway == 1 ? "day to go" : "days to go"
-    }
+    /// The whole phrase ("in 69 days", "Day 2 of 3").
+    static func phrase(_ item: Countdown) -> String { wording(item).text }
 
     /// "Sat, Sep 27 · 7:30 PM · Turns 34" — the time only when one is set.
     static func subtitle(_ item: Countdown) -> String {

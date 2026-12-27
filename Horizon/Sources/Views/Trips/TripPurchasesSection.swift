@@ -1,73 +1,207 @@
+import AppShellKit
 import SwiftUI
 
-/// One combined "Money" card on the trip detail — spent-so-far + budget on top,
-/// to-buy count below — opening the unified Shopping / Expenses page.
+/// The Money tab (redesign T6, restyle only): the summary (spent, bank lines, budget bar, to-buy
+/// row) in one card, "Log spend", the latest expenses, and "Shopping and expenses" which pushes the
+/// unchanged `TripMoneyView`. Totals come from the same `store.tripTotal` / `store.spend` as before.
 struct TripMoneySection: View {
     let store: TripDetailStore
     let trip: Trip
     let familyID: UUID
+    @Environment(FamilyStore.self) private var family
+
+    @State private var editing: Expense?
+    @State private var deleting: Expense?
+    @State private var showConverter = false
+
+    /// Expenses listed on the tab before "Shopping and expenses" is the way to the rest.
+    private static let rowLimit = 5
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Money").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack(spacing: Theme.Spacing.s) {
+                SectionHeader(kind: .money, title: "Money")
+                Menu {
+                    Button("Log spend", systemImage: "plus") { logSpend() }
+                    Button("Currency converter", systemImage: "dollarsign.arrow.circlepath") { showConverter = true }
+                } label: {
+                    Label("Money options", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Money options")
+            }
+            summaryCard
+            if !store.purchasedExpenses.isEmpty { expensesCard }
+        }
+        .foldSafeSheet(item: $editing) { expense in
+            ExpenseEditView(store: store, expense: expense, travelerNames: trip.travelers ?? [])
+        }
+        .foldSafeSheet(isPresented: $showConverter) { CurrencyConverterView() }
+        .confirmDelete(item: $deleting,
+                       title: { "Delete \($0.name.nilIfBlank ?? $0.category)?" },
+                       message: { _ in "This removes it from the trip's spending." },
+                       action: { expense in Task { await store.deleteExpense(expense) } })
+    }
+
+    /// Same defaults as "Add" in expenses mode on the Money screen.
+    private func logSpend() {
+        editing = Expense(tripID: store.tripID, category: ExpenseCategory.food.rawValue,
+                          spentOn: trip.departDate ?? Date(), status: .purchased)
+    }
+
+    private var summaryCard: some View {
+        let total = store.tripTotal
+        let spend = store.spend
+        return VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spent so far").font(.footnote).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(TripFormat.money(total) ?? "$0").font(.title2.bold())
+                            .foregroundStyle(FamilyPalette.ink)
+                        if let budget = trip.budget, budget > 0, let b = TripFormat.money(budget) {
+                            Text("of \(b)").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: Theme.Spacing.s)
+                Button { logSpend() } label: {
+                    Label("Log spend", systemImage: "plus")
+                }
+                .buttonStyle(HorizonPrimaryButtonStyle())
+            }
+
+            if let bank = spend.bankOnlyShown {
+                Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(spend.bankNotes, id: \.self) { note in
+                Text(note).font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let budget = trip.budget, budget > 0 {
+                let over = total > budget
+                HorizonProgressBar(kind: .money, fraction: total / budget)
+                HStack {
+                    Text("\(TripFormat.money(total) ?? "$0") of \(TripFormat.money(budget) ?? "$0")")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    if over {
+                        Label("Over by \(TripFormat.money(total - budget) ?? "")", systemImage: "exclamationmark.circle.fill")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Color.red)
+                    } else {
+                        Text("\(TripFormat.money(budget - total) ?? "") left")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Divider()
 
             NavigationLink {
                 TripMoneyView(store: store, trip: trip, familyID: familyID)
             } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Spent so far").font(.caption).foregroundStyle(.secondary)
-                            Text(TripFormat.money(store.tripTotal) ?? "$0").font(.title3.bold())
-                            let spend = store.spend
-                            if let bank = spend.bankOnlyShown {
-                                Text("Includes \(TripFormat.exactMoney(bank)) from the bank")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            ForEach(spend.bankNotes, id: \.self) { note in
-                                Text(note).font(.caption2).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-
-                    if let budget = trip.budget, budget > 0 {
-                        let frac = min(store.tripTotal / budget, 1)
-                        let over = store.tripTotal > budget
-                        ProgressView(value: frac).tint(over ? .red : Theme.Colors.brand)
-                        HStack {
-                            Text("\(TripFormat.money(store.tripTotal) ?? "$0") of \(TripFormat.money(budget) ?? "$0")")
-                                .font(.caption2).foregroundStyle(.secondary)
-                            Spacer()
-                            Text(over ? "Over by \(TripFormat.money(store.tripTotal - budget) ?? "")"
-                                      : "\(TripFormat.money(budget - store.tripTotal) ?? "") left")
-                                .font(.caption2).foregroundStyle(over ? .red : .secondary)
-                        }
-                    }
-
-                    Divider()
-
-                    HStack {
-                        Label(store.shoppingItems.isEmpty ? "Build a shopping list"
-                                                           : "\(store.shoppingToBuyCount) to buy",
-                              systemImage: "cart")
+                HStack(spacing: Theme.Spacing.s) {
+                    Image(systemName: "cart").foregroundStyle(DataKind.money.color).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.shoppingItems.isEmpty ? "Build a shopping list"
+                                                          : "\(store.shoppingToBuyCount) to buy")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(store.shoppingItems.isEmpty ? .secondary : .primary)
-                        Spacer()
+                            .foregroundStyle(store.shoppingItems.isEmpty ? Color.secondary : FamilyPalette.ink)
                         if store.shoppingProjected > 0, let est = TripFormat.money(store.shoppingProjected) {
-                            Text("\(est) est.").font(.subheadline).foregroundStyle(.secondary)
+                            Text("\(est) est.").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
+                    Spacer(minLength: Theme.Spacing.s)
+                    Text("Shopping and expenses").font(.footnote.weight(.semibold))
+                        .foregroundStyle(DataKind.money.color)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityHint("Opens the Money screen")
         }
+        .padding(Theme.Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
+    }
+
+    private var expensesCard: some View {
+        let all = store.purchasedExpenses
+        let shown = Array(all.prefix(Self.rowLimit))
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Divider().padding(.leading, 56) }
+                let editable = TripExpensePermission.canEdit(item, member: family.currentMember)
+                // Someone else's expense opens read-only: the editor checks.
+                Button { editing = item } label: {
+                    ExpenseTabRow(item: item, bankMatch: store.spend.match(for: item.id))
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button(editable ? "Edit" : "View", systemImage: editable ? "pencil" : "eye") { editing = item }
+                    if editable {
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = item }
+                    }
+                }
+            }
+            if all.count > shown.count {
+                Divider().padding(.leading, 56)
+                Text("\(all.count - shown.count) more in Shopping and expenses")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .padding(Theme.Spacing.m)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .horizonCard()
+    }
+}
+
+/// One logged expense on the Money tab. Read-only: the whole row is the caller's Button, so it
+/// holds no control of its own (the bank match is text here; "Count separately" stays on the Money screen).
+private struct ExpenseTabRow: View {
+    let item: Expense
+    var bankMatch: TripSpend.Match?
+    @Environment(FamilyStore.self) private var family
+
+    private var subtitle: String {
+        var parts = [item.category]
+        if let from = item.purchasedFrom?.nilIfBlank { parts.append(from) }
+        if let on = item.spentOn { parts.append(on.formatted(.dateTime.month(.abbreviated).day())) }
+        if let by = item.paidBy, let name = family.memberName(id: by) { parts.append(name) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.s + 4) {
+            KindIconTile(.money, symbol: ExpenseCategory.icon(for: item.category), size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name.nilIfBlank ?? item.category).font(.subheadline.weight(.medium))
+                    .foregroundStyle(FamilyPalette.ink).lineLimit(1)
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                if let match = bankMatch {
+                    Text("matched to bank: \(TripFormat.exactMoney(TripSpend.dollars(fromCents: match.cents)))")
+                        .font(.footnote).foregroundStyle(DataKind.money.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Theme.Spacing.s)
+            if let amt = TripFormat.money(item.amountDollars) {
+                Text(amt).font(.subheadline.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, Theme.Spacing.m).padding(.vertical, Theme.Spacing.s)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -95,13 +229,13 @@ struct PurchaseRow: View {
             if let onToggle {
                 Button(action: onToggle) {
                     Image(systemName: item.status.systemImage)
-                        .foregroundStyle(item.status == .purchased ? Theme.Colors.brand : .secondary)
+                        .foregroundStyle(item.status == .purchased ? DataKind.money.color : .secondary)
                         .frame(width: 20)
                 }
                 .buttonStyle(.plain)
             } else {
                 Image(systemName: ExpenseCategory.icon(for: item.category))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DataKind.money.color)
                     .frame(width: 20)
             }
 
@@ -112,7 +246,7 @@ struct PurchaseRow: View {
                     .strikethrough(strikeWhenPurchased && item.status == .purchased)
                     .foregroundStyle(strikeWhenPurchased && item.status == .purchased ? .secondary : .primary)
                 if item.status == .inCart {
-                    Text("In cart").font(.caption2).foregroundStyle(Theme.Colors.brand)
+                    Text("In cart").font(.caption2).foregroundStyle(DataKind.money.color)
                 } else if let from = item.purchasedFrom?.nilIfBlank {
                     Text(from).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -130,11 +264,11 @@ struct PurchaseRow: View {
             }
             Spacer()
             if let amt = TripFormat.money(item.amountDollars) {
-                Text(amt).font(.subheadline).foregroundStyle(.secondary)
+                Text(amt).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
             if let url = item.linkURL {
                 Link(destination: url) { Image(systemName: "link").font(.caption) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.Colors.brand)
+                    .buttonStyle(.plain).foregroundStyle(DataKind.money.color)
             }
         }
         .padding(.vertical, 3)
@@ -148,7 +282,7 @@ extension PurchaseRow {
     @ViewBuilder
     fileprivate func bankNote(_ match: TripSpend.Match) -> some View {
         let text = "matched to bank: \(TripFormat.exactMoney(TripSpend.dollars(fromCents: match.cents)))"
-        let note = Text(text).font(.caption2).foregroundStyle(Theme.Colors.brand)
+        let note = Text(text).font(.caption2).foregroundStyle(DataKind.money.color)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
         if match.inferred, let onCountSeparately {

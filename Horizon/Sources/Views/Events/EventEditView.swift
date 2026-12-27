@@ -20,6 +20,7 @@ struct EventEditView: View {
     @State private var emoji: String = ""
     @State private var selectedMembers: Set<String> = []
     @State private var isSaving = false
+    @State private var confirmingDelete: FamilyEvent?
 
     // Was "New Date" / "Edit Date" — the same word as the Dates tab (date nights),
     // for a screen that edits countdowns.
@@ -102,15 +103,15 @@ struct EventEditView: View {
 
                 if existing != nil {
                     Section {
-                        Button("Delete countdown", role: .destructive) {
-                            if let existing {
-                                Task {
-                                    if await events.delete(existing) { dismiss() }
-                                }
-                            }
-                        }
+                        Button("Delete countdown", role: .destructive) { confirmingDelete = existing }
                     }
                 }
+            }
+            .confirmDelete(item: $confirmingDelete,
+                           title: { "Delete \"\($0.title)\"?" },
+                           message: { _ in "This countdown is removed for everyone in the family." },
+                           confirmLabel: "Delete countdown") { event in
+                Task { if await events.delete(event) { dismiss() } }
             }
             .navigationTitle(navTitle)
             .navigationBarTitleDisplayMode(.inline)

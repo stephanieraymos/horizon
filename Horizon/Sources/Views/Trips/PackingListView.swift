@@ -1,4 +1,5 @@
 import SwiftUI
+import AppShellKit
 
 /// Seed for a quick-add — pre-fills the new item's person and/or category (from
 /// a group header or the active filters).
@@ -44,6 +45,7 @@ struct PackingListView: View {
     @State private var showSaveTemplate = false
     @State private var showManageCategories = false
     @State private var dropTargetTitle: String?
+    @State private var deletingItem: PackingItem?
     // Per-trip: the bottom "Packed" section starts collapsed but remembers if you
     // expand it.
     @AppStorage private var packedExpanded: Bool
@@ -136,9 +138,7 @@ struct PackingListView: View {
 
     /// Members on this trip (fallback: whole family).
     private var travelerMembers: [FamilyMember] {
-        let names = Set((trip.travelers ?? []).map { $0.lowercased() })
-        let onTrip = family.members.filter { names.contains($0.name.lowercased()) }
-        return onTrip.isEmpty ? family.members : onTrip
+        PackingModel.travelers(of: trip, among: family.members)
     }
 
     /// People who actually have items (for the filter chips).
@@ -164,9 +164,7 @@ struct PackingListView: View {
         }
     }
 
-    private var progress: (packed: Int, total: Int) {
-        (filtered.filter(\.checked).count, filtered.count)
-    }
+    private var progress: PackingModel.Counts { PackingModel.counts(filtered) }
 
     /// Still-to-pack items (drive the normal grouped list).
     private var unpackedItems: [PackingItem] { filtered.filter { !$0.checked } }
@@ -211,8 +209,15 @@ struct PackingListView: View {
                 }
             }
             if store.packing.isEmpty {
-                ContentUnavailableView("Nothing packed yet", systemImage: "bag",
-                    description: Text("Add items per person, or apply a template."))
+                ContentUnavailableView {
+                    Label("Nothing packed yet", systemImage: "bag")
+                } description: {
+                    Text("Add items per person, or apply a template.")
+                } actions: {
+                    Button("Add item") { addContext = PackingAddContext(person: nil, category: nil) }
+                        .buttonStyle(HorizonPrimaryButtonStyle())
+                    Button("Apply template") { showApplyTemplate = true }
+                }
             } else {
                 Section {
                     Picker("Group by", selection: $grouping) {
@@ -220,16 +225,19 @@ struct PackingListView: View {
                     }
                     .pickerStyle(.segmented)
                     filterChips
-                    HStack {
-                        Text("\(progress.packed) of \(progress.total) packed")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
+                    HStack(spacing: Theme.Spacing.m) {
+                        ProgressRing(kind: .packing, fraction: progress.fraction).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(progress.packed) of \(progress.total) packed").font(.subheadline.weight(.medium))
+                            HorizonProgressBar(kind: .packing, fraction: progress.fraction).accessibilityHidden(true)
+                        }
                     }
+                    .accessibilityElement(children: .combine)
                 }
                 ForEach(primaryGroups) { group in
                     Section {
                         ForEach(group.subgroups) { sub in
-                            if sub.title != nil { subHeader(sub, in: group, color: headerColor(group.title)) }
+                            if sub.title != nil { subHeader(sub, in: group, color: groupColor) }
                             ForEach(sub.items) { item in packingRow(item) }
                         }
                     } header: {
@@ -247,12 +255,12 @@ struct PackingListView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Add to \(group.title)")
                         }
-                        .foregroundStyle(headerColor(group.title))
+                        .foregroundStyle(groupColor)
                         .textCase(nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 4)
                         .background(dropTargetTitle == group.title
-                                    ? headerColor(group.title).opacity(0.18) : Color.clear,
+                                    ? groupColor.opacity(0.18) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                         // Drop an item's card here to reassign it to this person /
@@ -305,6 +313,9 @@ struct PackingListView: View {
             SaveAsTemplateSheet(packing: store.packing)
         }
         .sheet(isPresented: $showManageCategories) { ManageCategoriesView(store: store) }
+        .confirmDelete(item: $deletingItem, title: { "Delete \($0.item)?" }) { item in
+            Task { await store.deletePacking(item) }
+        }
     }
 
     // MARK: Filter chips
@@ -314,9 +325,9 @@ struct PackingListView: View {
             if !peopleWithItems.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        PackFilterChip(label: "All", active: personFilter == nil) { personFilter = nil }
+                        KindFilterChip(kind: .packing, label: "All", active: personFilter == nil) { personFilter = nil }
                         ForEach(peopleWithItems) { m in
-                            PackFilterChip(label: m.name.split(separator: " ").first.map(String.init) ?? m.name,
+                            KindFilterChip(kind: .packing, label: m.name.split(separator: " ").first.map(String.init) ?? m.name,
                                            active: personFilter == m.id) {
                                 personFilter = (personFilter == m.id) ? nil : m.id
                             }
@@ -327,9 +338,9 @@ struct PackingListView: View {
             if !categoriesPresent.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        PackFilterChip(label: "All", active: categoryFilter == nil) { categoryFilter = nil }
+                        KindFilterChip(kind: .packing, label: "All", active: categoryFilter == nil) { categoryFilter = nil }
                         ForEach(categoriesPresent, id: \.self) { c in
-                            PackFilterChip(label: c, active: categoryFilter?.caseInsensitiveCompare(c) == .orderedSame) {
+                            KindFilterChip(kind: .packing, label: c, active: categoryFilter?.caseInsensitiveCompare(c) == .orderedSame) {
                                 categoryFilter = (categoryFilter?.caseInsensitiveCompare(c) == .orderedSame) ? nil : c
                             }
                         }
@@ -341,17 +352,9 @@ struct PackingListView: View {
 
     // MARK: Grouping
 
-    /// A tasteful, light/dark-adaptive palette for group headers so each person /
-    /// category is easy to tell apart at a glance.
-    private static let headerPalette: [Color] =
-        [.blue, .indigo, .purple, .pink, .orange, .green, .teal, .brown]
-
-    /// Stable colour for a group title (same person/category always gets the same
-    /// colour, across launches — unlike String.hashValue which is seeded per run).
-    private func headerColor(_ title: String) -> Color {
-        let sum = title.unicodeScalars.reduce(UInt32(0)) { $0 &+ $1.value }
-        return Self.headerPalette[Int(sum) % Self.headerPalette.count]
-    }
+    /// Group headers wear the colour of what they group (colour means data, F1): people are the
+    /// people kind, categories the packing kind. No per-title hashing.
+    private var groupColor: Color { (grouping == .person ? DataKind.people : DataKind.packing).color }
 
     /// The active secondary dimension, or nil when sub-grouping is off (only two
     /// dimensions exist, so it's always "the other one").
@@ -375,11 +378,7 @@ struct PackingListView: View {
     }
 
     /// Alphabetical, but the catch-all buckets ("Other" / "Everyone") sort last.
-    private func subGroupBefore(_ a: String, _ b: String) -> Bool {
-        let catchAll: (String) -> Bool = { $0 == "Other" || $0 == "Everyone" }
-        if catchAll(a) != catchAll(b) { return !catchAll(a) }
-        return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-    }
+    private func subGroupBefore(_ a: String, _ b: String) -> Bool { PackingModel.groupBefore(a, b) }
 
     private var primaryGroups: [PackPrimaryGroup] {
         Dictionary(grouping: unpackedItems, by: { title(for: grouping, item: $0) })
@@ -400,7 +399,7 @@ struct PackingListView: View {
                                         icon: icon(for: grouping, title: pTitle, items: pItems),
                                         subgroups: subgroups)
             }
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            .sorted { subGroupBefore($0.title, $1.title) }
     }
 
     /// A single packing item row with all its interactions (toggle, tap-to-edit,
@@ -409,10 +408,10 @@ struct PackingListView: View {
     @ViewBuilder
     private func packingRow(_ item: PackingItem) -> some View {
         PackingRow(item: item, icon: trips.icon(forCategory: item.category),
-                   subtitle: activeSub == nil ? subtitle(for: item) : nil) {
-            Task { await store.togglePacking(item) }
-        }
-        .contentShape(Rectangle())
+                   subtitle: activeSub == nil ? subtitle(for: item) : nil,
+                   tapsViaCaller: true,
+                   onToggle: { Task { await store.togglePacking(item) } },
+                   onTap: { editingItem = item })
         .onTapGesture { editingItem = item }
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
@@ -438,12 +437,10 @@ struct PackingListView: View {
                 }
             }
             Button("Edit", systemImage: "pencil") { editingItem = item }
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                Task { await store.deletePacking(item) }
-            }
+            Button("Delete", systemImage: "trash", role: .destructive) { deletingItem = item }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { Task { await store.deletePacking(item) } } label: {
+            Button(role: .destructive) { deletingItem = item } label: {
                 Label("Delete", systemImage: "trash")
             }
         }
@@ -488,7 +485,7 @@ struct PackingListView: View {
             Text(title).font(.caption.weight(.semibold)).textCase(.uppercase).kerning(0.4)
             Spacer()
         }
-        .foregroundStyle(headerColor(title))
+        .foregroundStyle(groupColor)
         .padding(.leading, 6).padding(.vertical, 2)
         .listRowSeparator(.hidden)
     }
@@ -535,47 +532,48 @@ struct PackingListView: View {
     }
 }
 
-private struct PackFilterChip: View {
-    let label: String
-    let active: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(active ? Theme.Colors.brand.opacity(0.18) : Color(.tertiarySystemFill), in: Capsule())
-                .foregroundStyle(active ? Theme.Colors.brand : .secondary)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
+/// One packing row, shared by the tab and the full list: the checkbox is its own Button. By default
+/// the name is ONE plain Button (tap = edit). Where the row is also `.draggable` (the full list),
+/// pass `tapsViaCaller: true`: a full-row Button swallows the long-press a drag needs (the
+/// PurchaseRow fix, ebff25a), so the row body is plain and the caller adds `.onTapGesture`.
 struct PackingRow: View {
     let item: PackingItem
     let icon: String
     var subtitle: String? = nil
+    var tapsViaCaller = false
     let onToggle: () -> Void
+    let onTap: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: onToggle) {
-                Image(systemName: item.checked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(item.checked ? Theme.Colors.brand : .secondary)
+        HStack(spacing: Theme.Spacing.xs) {
+            KindCheckbox(kind: .packing, isOn: item.checked, label: item.item,
+                         onValue: "Packed", offValue: "Not packed", action: onToggle)
+            if tapsViaCaller {
+                label
+            } else {
+                Button(action: onTap) { label }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.item)
                     .strikethrough(item.checked)
-                    .foregroundStyle(item.checked ? .secondary : .primary)
+                    .foregroundStyle(item.checked ? .secondary : FamilyPalette.ink)
                 if let subtitle = subtitle?.nilIfBlank {
-                    Text(subtitle).font(.caption).foregroundStyle(.tertiary)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Spacer()
+            Spacer(minLength: 0)
             Image(systemName: icon).foregroundStyle(.secondary).font(.caption)
+                .accessibilityHidden(true)
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(tapsViaCaller ? .isButton : [])
     }
 }
 
@@ -622,7 +620,7 @@ struct PackingItemEditView: View {
                     if isSaving {
                         ProgressView()
                     } else {
-                        Button("Save") { isSaving = true; Task { await save() } }
+                        Button("Save") { Task { await save() } }
                             .disabled(item.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
@@ -655,7 +653,8 @@ struct PackingItemEditView: View {
                                   checked: existing?.checked ?? false,
                                   category: categoryText.nilIfBlank)
         // Stay open on failure: the store reported it through ActionErrors.
-        if await store.savePacking(updated) { dismiss() }
+        // A failed save brings Save back (no stuck spinner); success dismisses.
+        if await SaveFlow.run(setSaving: { isSaving = $0 }, { await store.savePacking(updated) }) { dismiss() }
     }
 }
 
@@ -666,6 +665,7 @@ struct ManageCategoriesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing: PackingCategoryItem?
     @State private var addingNew = false
+    @State private var deletingCategory: PackingCategoryItem?
 
     var body: some View {
         NavigationStack {
@@ -682,7 +682,7 @@ struct ManageCategoriesView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            Task { await trips.deletePackingCategory(cat) }
+                            deletingCategory = cat
                         } label: { Label("Delete", systemImage: "trash") }
                     }
                 }
@@ -699,6 +699,9 @@ struct ManageCategoriesView: View {
             }
             .sheet(item: $editing) { cat in CategoryEditView(store: store, category: cat) }
             .sheet(isPresented: $addingNew) { CategoryEditView(store: store, category: nil) }
+            .confirmDelete(item: $deletingCategory, title: { "Delete the \($0.name) category?" }) { cat in
+                Task { await trips.deletePackingCategory(cat) }
+            }
         }
     }
 }

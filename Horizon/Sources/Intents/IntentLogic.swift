@@ -57,21 +57,19 @@ enum IntentLogic {
         return .none
     }
 
-    static func nextTripDialog(_ next: NextTrip) -> String {
+    static func nextTripDialog(_ next: NextTrip, calendar: Calendar = .current) -> String {
         switch next {
         case .none:
             return "Nothing is planned yet."
         case .underway(let trip, let left):
-            switch left {
-            case 0:  return "\(trip.name) ends today."
-            case 1:  return "You're on \(trip.name). It ends tomorrow."
-            default: return "You're on \(trip.name), with \(left) days to go."
-            }
+            // "Day N of M" from the plan's own dates and the days left, so no clock is read here.
+            guard let start = trip.departDate, let end = trip.returnDate else { return "\(trip.name) is today." }
+            let total = CountdownWording.ordinal(of: end, calendar: calendar) - CountdownWording.ordinal(of: start, calendar: calendar) + 1
+            guard total > 1 else { return "\(trip.name) is today." }
+            return "You're on \(trip.name), day \(total - left) of \(total)."
         case .upcoming(let trip, let away):
-            switch away {
-            case 1:  return "\(trip.name) is tomorrow."
-            default: return "\(trip.name) is in \(away) days."
-            }
+            let w = CountdownWording.describe(daysAway: away, daysLeft: nil)
+            return w.prefix == nil ? "\(trip.name) is \(w.text.lowercased())." : "\(trip.name) is \(w.text)."
         }
     }
 

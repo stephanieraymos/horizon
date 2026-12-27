@@ -131,21 +131,12 @@ struct HorizonWidgetSnapshot: Codable, Equatable {
         return .empty(stale: stale)
     }
 
-    /// The big number and its caption, shared by the widget and its tests.
-    /// `daysLeft` 0 is the last day of a multi-day plan: still under way.
-    static func labels(daysAway: Int, daysLeft: Int?) -> (big: String, caption: String) {
-        if let daysLeft {
-            switch daysLeft {
-            case 0:  return ("Last day", "Under way")
-            case 1:  return ("1", "day left")
-            default: return ("\(daysLeft)", "days left")
-            }
-        }
-        switch daysAway {
-        case 0:  return ("Today", "It's here")
-        case 1:  return ("1", "day to go")
-        default: return ("\(daysAway)", "days to go")
-        }
+    /// The big number, its caption and the small lead-in ("in") for the widget, from the
+    /// shared wording table (CountdownWording). `daysLeft` is the days to the plan's end
+    /// while it is under way (0 = last day). Shared by the widget and its tests.
+    static func labels(daysAway: Int, daysLeft: Int?) -> (big: String, caption: String, prefix: String) {
+        let w = CountdownWording.describe(daysAway: daysAway, daysLeft: daysLeft)
+        return (w.number, w.unit ?? "", w.prefix ?? "")
     }
 
     /// The big text and caption for Trip Mode, shared by the widget and its tests.

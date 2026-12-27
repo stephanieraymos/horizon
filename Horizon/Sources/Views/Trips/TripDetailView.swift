@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import AppShellKit
+import UIKit
 
 struct TripDetailView: View {
     let trip: Trip
@@ -9,8 +10,12 @@ struct TripDetailView: View {
     @Environment(TravelerProfilesStore.self) private var travelerProfiles
     @Environment(EventsStore.self) private var events
     @Environment(TripModeStore.self) private var tripMode
+    /// Home's cache of this plan's packing count, kept in step while the page is open.
+    @Environment(DashboardStore.self) private var dashboard: DashboardStore?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Absent when hosted outside `MainTabView` (RootView's deep-link sheet).
     @Environment(ShellContinuity.self) private var continuity: ShellContinuity?
     /// True only where this view survives a fold (Plans' list push and detail
@@ -22,11 +27,21 @@ struct TripDetailView: View {
     @State private var showEdit = false
     @State private var confirmDelete = false
     @State private var editingReservation: Reservation?
+    /// The booking whose detail sheet is up (card tap), and the editor it hands off to.
+    @State private var viewingReservation: Reservation?
+    @State private var pendingEdit: Reservation?
+    @State private var deletingReservation: Reservation?
     /// A pasted booking waiting for the paste sheet to finish closing, then
     /// opened in the editor from that sheet's `onDismiss` (no timed wait).
     @State private var pendingReview: Reservation?
     @State private var editingActivity: ItineraryEditContext?
     @State private var coverItem: PhotosPickerItem?
+    /// "Add cover" (no cover yet) raises this; the picker is `.photosPicker(isPresented:)`.
+    @State private var showCoverPicker = false
+    /// The selected tab where there is no `ShellContinuity` (the deep-link sheet).
+    @State private var localTab: TripPageTab = .overview
+    /// The screenshot "Make this a booking" is filing under the booking being created.
+    @State private var pendingAttachDoc: TripDocument?
     @State private var showMemories = false
     @State private var showMoodBoard = false
     @State private var coverError: String?
@@ -37,6 +52,21 @@ struct TripDetailView: View {
     @State private var showCapture = false
     @State private var bannerAspect: CGFloat?
     @State private var editingStartTime = false
+    // Quick add (redesign Q1): the bar's text, its last result, and the editors it opens. The
+    // sheets below are owned here, never by a row or by the bar.
+    @State private var quickText = ""
+    /// What an editor opened by quick add must add before the typed text counts as used.
+    @State private var quickBaseline: (kind: QuickAddKind, count: Int)?
+    @State private var quickNotice: QuickAddNotice?
+    @State private var quickUndo: (() async -> Void)?
+    @State private var quickBusy = false
+    @State private var editingExpense: Expense?
+    @State private var showAddPacking = false
+    @State private var showAddTodo = false
+    @State private var showNotes = false
+    @State private var showTravelers = false
+    /// A tile asked for a card further down the Overview.
+    @State private var overviewAnchor: OverviewAnchor?
 
     init(trip: Trip, editsAboveShell: Bool = false) {
         self.trip = trip
@@ -55,10 +85,344 @@ struct TripDetailView: View {
     /// Always render the freshest copy from the store (after an edit).
     private var current: Trip { trips.trips.first { $0.id == trip.id } ?? trip }
 
+    // MARK: Tabs (redesign T1)
+
+    /// The remembered tab for this plan (`ShellContinuity`, so it survives a fold, a sidebar
+    /// remount and a tab switch); a local copy where the page is hosted outside `MainTabView`.
+    private var selectedTab: TripPageTab {
+        continuity?.tripTab(for: trip.id) ?? localTab
+    }
+
+    private func select(_ tab: TripPageTab) {
+        if let continuity { continuity.setTripTab(tab, for: trip.id) } else { localTab = tab }
+    }
+
+    private var tabRail: some View {
+        TripTabRail(tabs: TripPageTab.tabs(for: current.kind), selected: selectedTab, select: select)
+    }
+
+    private var pageHeader: some View {
+        TripHeader(trip: current, destination: destinationName,
+                   avatarURL: { name in family.members.first { $0.name == name }?.avatarURL },
+                   coverItem: $coverItem, showCoverPicker: $showCoverPicker, bannerAspect: $bannerAspect,
+                   onReframe: { showCoverCrop = true },
+                   onAddDates: { openEditor() },
+                   onEditStartTime: { editingStartTime = true },
+                   onShowPeople: { select(.overview) })
+    }
+
+    /// Unknown is not empty: until the per-trip fetch has published its core rows the tabs that
+    /// read it show a skeleton, and a failed first load shows a failed card with Try again.
+    private var pageState: LoadState {
+        #if DEBUG
+        switch DemoMode.state {
+        case .loading?: return .loading
+        case .failed?: return .failed("Couldn't load this plan.")
+        default: break
+        }
+        #endif
+        if detail.hasLoaded { return .loaded }
+        if detail.loadFailed { return .failed("Couldn't load this plan. Check your connection and try again.") }
+        return .loading
+    }
+
+    /// Two columns inside a tab need a regular-width pane and a text size below the accessibility sizes.
+    private var wantsColumns: Bool {
+        horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    @ViewBuilder private func tabBody(_ tab: TripPageTab) -> some View {
+        if tab.needsDetail {
+            let state = pageState
+            switch state {
+            case .loaded, .empty:
+                tabContent(tab)
+            case .loading:
+                SkeletonCards().padding(.horizontal, -Theme.Spacing.m)
+            case .failed:
+                LoadStateView(state: state, retry: { Task { await detail.load(joining: false) } },
+                              empty: { EmptyView() }) { EmptyView() }
+            }
+        } else {
+            tabContent(tab)
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ tab: TripPageTab) -> some View {
+        switch tab {
+        case .overview:  overviewTab
+        case .itinerary: itineraryTab
+        case .pack:      packTab
+        case .money:     TripMoneySection(store: detail, trip: current, familyID: current.familyID)
+        case .files:     filesTab
+        }
+    }
+
+    /// Wrap up (finished), Trip Mode, Today (under way), Next up, start clock (compact width, where
+    /// the header leaves it out), key facts | who's going (passport check on top), Trip setup, weather, then a tile for every tool.
+    private var overviewTab: some View {
+        let wrap = wrapUpRows
+        return TripColumnsLayout(allowsColumns: wantsColumns) {
+            VStack(spacing: 20) {
+                if !wrap.isEmpty { WrapUpCard(rows: wrap, open: { select($0) }) }
+                TripModeCard(trip: current)
+                todayCard
+                // The wrap up already says what is left on a finished plan.
+                if wrap.isEmpty { nextUpCard }
+                startClockCard
+                OverviewKeyFactsCard(facts: keyFacts)
+            }
+            VStack(spacing: 20) {
+                peopleCards.id(OverviewAnchor.people)
+                TripSetupSection(trip: current)
+                TripWeatherSection(
+                    trip: current,
+                    destinationName: trips.destination(for: current)?.name ?? current.destination,
+                    place: weatherPlace)
+                    .id(OverviewAnchor.weather)
+                toolTiles
+            }
+        }
+    }
+
+    @ViewBuilder private var startClockCard: some View {
+        if horizontalSizeClass == .compact, TripStartClock.applies(to: current) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                TripStartClock(trip: current, onEditStartTime: { editingStartTime = true })
+            }
+            .padding(Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
+        }
+    }
+
+    // MARK: Wrap up, Today, tiles
+
+    private var phase: TripPhase {
+        TripPhase.of(depart: current.departDate, return: current.returnDate, today: Date())
+    }
+
+    /// Only for a finished plan, and only from collections that have loaded.
+    private var wrapUpRows: [WrapUpRow] {
+        guard phase == .finished else { return [] }
+        let packingKnown = current.kind.isTravel && detail.loadedParts.contains(.packing)
+        return WrapUp.rows(
+            todos: detail.loadedParts.contains(.todos)
+                ? (open: detail.todos.filter { !$0.done }.count, total: detail.todos.count) : nil,
+            packing: packingKnown
+                ? (unpacked: detail.packing.filter { !$0.checked }.count, total: detail.packing.count) : nil,
+            spent: detail.loadedParts.contains(.expenses) ? detail.spend.spent : nil)
+    }
+
+    @ViewBuilder private var todayCard: some View {
+        if phase == .underWay, detail.hasLoaded {
+            let now = Date()
+            let rows = TripPhase.rows(
+                on: now,
+                in: ItineraryDisplay.plans(groups: detail.itineraryTimeline, reservations: detail.reservations,
+                                           tripStart: current.departDate, tripEnd: current.returnDate))
+            TodayCard(
+                date: now, rows: rows,
+                weather: DayWeather.day(for: now, cache: current.weatherCache, now: now),
+                toggle: { row in Task { await detail.setActivityDone(id: row.activity.id, done: nil) } },
+                edit: { row in
+                    editingActivity = ItineraryEditContext(activity: row.activity, fromDayID: row.entry.dayID, date: now)
+                },
+                add: { editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: now) },
+                allDays: { select(.itinerary) })
+        }
+    }
+
+    private var toolInput: TripToolInput {
+        let parts = detail.loadedParts
+        var input = TripToolInput(isTravel: current.kind.isTravel)
+        if detail.hasLoaded { input.bookings = detail.reservations.count }
+        if parts.contains(.packing) {
+            input.packing = PackingCount.of(detail.packing)
+        }
+        if parts.contains(.todos) {
+            input.todos = (detail.todos.filter { !$0.done }.count, detail.todos.count)
+        }
+        if parts.contains(.expenses) {
+            // With nothing typed and the bank links unread, "no spend" is not known.
+            if !detail.expenses.isEmpty || detail.bankMarks != nil {
+                input.money = (detail.spend.spent, detail.expenses.count)
+            }
+        }
+        input.hasNotes = current.notesUnreadable || !(current.notesContent ?? []).isEmpty
+        if parts.contains(.documents) { input.photos = detail.documents.filter(\.isImage).count }
+        let hasPlace = weatherPlace != nil || destinationName != nil
+        if let depart = current.departDate, hasPlace {
+            let toStart = ItineraryDisplay.key(of: depart) - ItineraryDisplay.key(of: Date())
+            if toStart > WeatherService.forecastWindowDays {
+                input.weather = .notYet
+            } else if !(current.weatherCache?.days.isEmpty ?? true) {
+                input.weather = phase == .finished ? .past : .forecast
+            } else {
+                input.weather = .unknown
+            }
+        } else {
+            input.weather = .missing
+        }
+        // A party's guests live in their own section's store, so their number isn't known here.
+        if current.kind.isTravel { input.people = (current.travelers ?? []).count }
+        return input
+    }
+
+    /// Every tool, with a count where one is loaded. A one-day plan splits them: what has
+    /// something, then "Add to this plan" for what is empty, opening the editor straight away.
+    @ViewBuilder private var toolTiles: some View {
+        let tiles = TripToolTile.build(toolInput)
+        if TripHeaderRules.isOneDay(depart: current.departDate, return: current.returnDate) {
+            let filled = tiles.filter { !$0.isEmpty }
+            let empty = tiles.filter(\.isEmpty)
+            if !filled.isEmpty {
+                TripToolGrid(title: "Everything on this plan", tiles: filled, open: openTool)
+            }
+            if !empty.isEmpty {
+                TripToolGrid(title: "Add to this plan", tiles: empty, open: addTool)
+            }
+        } else {
+            TripToolGrid(title: "Everything on this plan", tiles: tiles, open: openTool)
+        }
+    }
+
+    private func openTool(_ tile: TripToolTile) {
+        switch tile.tool {
+        case .bookings:        select(.itinerary)
+        case .packing, .todos: select(.pack)
+        case .money:           select(.money)
+        case .notes:           if tile.isEmpty { select(.files) } else { showNotes = true }
+        case .photos:          if tile.isEmpty { addPhotos() } else { showMemories = true }
+        case .weather:         if tile.isEmpty { openEditor() } else { overviewAnchor = .weather }
+        case .people:          if tile.isEmpty && current.kind.isTravel { openEditor() } else { overviewAnchor = .people }
+        }
+    }
+
+    /// A trip's photos are added in its Documents group; other plans have none, only the Mood Board.
+    private func addPhotos() {
+        if current.kind.isTravel { select(.files) } else { showMoodBoard = true }
+    }
+
+    private func addTool(_ tile: TripToolTile) {
+        switch tile.tool {
+        case .bookings: editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
+        case .packing:  showAddPacking = true
+        case .todos:    showAddTodo = true
+        case .money:    editingExpense = quickExpense(title: nil, amount: nil)
+        case .notes:    showNotes = true
+        case .photos:   addPhotos()
+        case .weather, .people: openEditor()
+        }
+    }
+
+    /// Unknown is not empty: until the per-trip fetch has published, no "Next up" card is drawn.
+    @ViewBuilder private var nextUpCard: some View {
+        if detail.hasLoaded {
+            let items = OverviewModel.nextUp(todos: detail.todos, reservations: detail.reservations, today: Date())
+            let progress = OverviewModel.progress(packing: detail.packing, todos: detail.todos,
+                                                  includesPacking: current.kind.isTravel)
+            if !items.isEmpty || !progress.isEmpty {
+                OverviewNextUpCard(items: items, progress: progress,
+                                   openBooking: { viewingReservation = $0 },
+                                   openTodos: { select(.pack) })
+            }
+        }
+    }
+
+    /// Trips keep the quick traveler avatars; parties/gatherings get a full RSVP guest list
+    /// (invited → going/maybe/declined). The passport check sits at the top of the people card.
+    @ViewBuilder private var peopleCards: some View {
+        let notices = passportWarnings.map { PassportNotice(name: $0.name, expired: $0.warning == .expired) }
+        if current.kind.isTravel {
+            if !(current.travelers ?? []).isEmpty || !notices.isEmpty {
+                OverviewTravellersCard(names: current.travelers ?? [], notices: notices,
+                                       openDocuments: { showTravelers = true })
+            }
+        } else {
+            if !notices.isEmpty {
+                PassportCheckRow(notices: notices, open: { showTravelers = true })
+                    .padding(Theme.Spacing.m)
+                    .horizonCard()
+            }
+            AttendeesSection(tripID: current.id, familyID: current.familyID,
+                             peopleLabel: current.kind.peopleLabel,
+                             travelerNames: current.travelers ?? [])
+        }
+    }
+
+    /// Bookings over map and places | itinerary.
+    private var itineraryTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            reservationsSection
+            itinerarySection
+            VStack(spacing: 20) { mapAndPlaces }
+        }
+    }
+
+    /// Packing (travel only) | checklist.
+    private var packTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            // Packing is trip-only: a party/gathering doesn't pack a suitcase.
+            if current.kind.isTravel {
+                TripPackingSection(store: detail, trip: current)
+            }
+            TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
+        }
+    }
+
+    /// Notes and photos | travel documents and links.
+    private var filesTab: some View {
+        TripColumnsLayout(allowsColumns: wantsColumns) {
+            VStack(spacing: 20) {
+                notesSection
+                photosSection
+            }
+            // One section, two groups; the documents group is trip-only (passports, boarding passes).
+            TripDocumentsSection(store: detail, familyID: current.familyID, kind: current.kind,
+                                 onMakeBooking: { makeBooking(from: $0) })
+        }
+    }
+
+    /// "Make this a booking": the booking editor opens blank (type Other); saving it files the
+    /// screenshot under the new booking through `attachDocument`.
+    private func makeBooking(from doc: TripDocument) {
+        pendingAttachDoc = doc
+        editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
+    }
+
+    /// Memories and Mood Board (also in the More menu).
+    private var photosSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .photo, title: "Photos")
+            FlowLayout(spacing: 10) {
+                Button { showMemories = true } label: {
+                    Label("Memories", systemImage: "photo.on.rectangle.angled")
+                        .frame(minHeight: 32)
+                }
+                Button { showMoodBoard = true } label: {
+                    Label("Mood Board", systemImage: "square.grid.2x2")
+                        .frame(minHeight: 32)
+                }
+            }
+            .buttonStyle(.bordered)
+            .tint(DataKind.photo.color)
+            .padding(Theme.Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var mapAndPlaces: some View {
+        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
+        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
+    }
+
     /// On an iPhone Duo held half-open like a laptop (tabletop), the fold is a
-    /// horizontal division band across this view: the itinerary goes on the upper
-    /// half and the map and places on the lower half, the same controls as the
-    /// scrolling layout. The decision comes only from the system's reserved
+    /// horizontal division band across this view: the tab rail and the selected tab
+    /// go on the upper half, and below it the header, then every other tab's
+    /// content, scrolling. The decision comes only from the system's reserved
     /// division region (never the hinge angle, idiom or orientation); flat, closed
     /// or anywhere else this is the ordinary scrolling page (horizon#9).
     @ViewBuilder private var foldAwareContent: some View {
@@ -81,27 +445,31 @@ struct TripDetailView: View {
         #endif
     }
 
-    /// Every section of the scrolling page stays reachable: the plan (itinerary,
-    /// then bookings) above the fold, and below it the map and places first, then
-    /// everything else in the usual order, scrolling.
+    /// Every section stays reachable: the selected tab above the fold, and below it the
+    /// header and the other four tabs' content in order.
     private func tabletopLayout(_ fold: TabletopFold) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 20) {
-                    itinerarySection
-                    reservationsSection
+        let tab = selectedTab
+        return VStack(spacing: 0) {
+            scrollingToAnchor {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        tabRail
+                        tabBody(tab)
+                    }
+                    .padding()
                 }
-                .padding()
             }
             .frame(height: fold.upperHeight)
             Color.clear.frame(height: fold.bandHeight)
             ScrollView {
                 VStack(spacing: 20) {
-                    mapAndPlaces
-                    coverBanner
-                    header
-                    aboutSection(includesMapAndPlaces: false)
-                    detailsSection
+                    pageHeader
+                    ForEach(TripPageTab.tabs(for: current.kind).filter { $0 != tab }) { other in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(other.title).font(.title3.bold())
+                            tabBody(other)
+                        }
+                    }
                 }
                 .padding()
             }
@@ -109,86 +477,70 @@ struct TripDetailView: View {
         }
     }
 
-    @ViewBuilder private var mapAndPlaces: some View {
-        if !mapEntries.isEmpty { TripMapView(entries: mapEntries) }
-        TripPlacesSection(store: detail, familyID: current.familyID, isTravel: current.kind.isTravel)
-    }
-
-    /// Band A: who, where, weather.
-    private func aboutSection(includesMapAndPlaces: Bool) -> some View {
-        VStack(spacing: 20) {
-            // Trips keep the quick traveler avatars; parties/gatherings get a
-            // full RSVP guest list (invited → going/maybe/declined).
-            if current.kind.isTravel {
-                travelersStrip
-            } else {
-                AttendeesSection(tripID: current.id, familyID: current.familyID,
-                                 peopleLabel: current.kind.peopleLabel,
-                                 travelerNames: current.travelers ?? [])
-            }
-            if !passportWarnings.isEmpty { passportCallout }
-            overview
-            TripModeCard(trip: current)
-            TripSetupSection(trip: current)
-            if includesMapAndPlaces { mapAndPlaces }
-            TripWeatherSection(
-                trip: current,
-                destinationName: trips.destination(for: current)?.name ?? current.destination,
-                place: weatherPlace)
-            if current.isSomeday { somedayCallout }
-        }
-    }
-
-    /// Band C: notes, todos, packing, money, documents, links.
-    private var detailsSection: some View {
-        VStack(spacing: 20) {
-            notesSection
-            TripTodosSection(store: detail, familyID: current.familyID, kind: current.kind)
-            // Packing + travel Documents are trip-only — a party/gathering doesn't
-            // pack a suitcase or need passports/boarding passes.
-            if current.kind.isTravel {
-                TripPackingSection(store: detail, trip: current)
-            }
-            TripMoneySection(store: detail, trip: current, familyID: current.familyID)
-            if current.kind.isTravel {
-                TripDocumentsSection(store: detail, familyID: current.familyID)
-            }
-            TripLinksSection(store: detail, kind: current.kind)
-        }
-    }
-
+    /// One vertical ScrollView per tab (so a later tab can host a List): the header scrolls away
+    /// and the tab rail pins under the nav bar.
     private var standardLayout: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                coverBanner
-                header
-                // Three bands, in the order the trip has always read. On regular
-                // width with room for two phone-width columns, the plan (bookings
-                // + itinerary) gets its own column beside everything that
-                // describes the trip; anywhere narrower they stack A, B, C exactly
-                // as before. One set of views either way, so rotating or resizing
-                // never resets a section's state.
-                TripColumnsLayout(allowsColumns: horizontalSizeClass == .regular) {
-                    aboutSection(includesMapAndPlaces: true)
-                    VStack(spacing: 20) {
-                        reservationsSection
-                        itinerarySection
+        let tab = selectedTab
+        // Readable width: one column is capped at 672 so the trip reads like a
+        // document, not a phone screen pulled wide. Two columns get a wider cap,
+        // still short of edge-to-edge on a 13" landscape iPad.
+        let maxWidth = horizontalSizeClass == .regular ? TripColumnsLayout.wideMax : TripColumnsLayout.stackedMax
+        return scrollingToAnchor {
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    pageHeader
+                        .padding(.horizontal)
+                        .padding(.top, Theme.Spacing.s)
+                        .frame(maxWidth: maxWidth)
+                        .frame(maxWidth: .infinity)
+                    Section {
+                        VStack(spacing: 0) { tabBody(tab) }
+                            .padding(.horizontal)
+                            .padding(.top, Theme.Spacing.m)
+                            .padding(.bottom, Theme.Spacing.l)
+                            .frame(maxWidth: maxWidth)
+                            .frame(maxWidth: .infinity)
+                    } header: {
+                        tabRail
+                            .padding(.top, Theme.Spacing.s)
+                            .frame(maxWidth: maxWidth)
+                            .frame(maxWidth: .infinity)
+                            .background(Theme.Colors.background)
                     }
-                    detailsSection
                 }
             }
-            .padding()
-            // Readable width: one column is capped at 672 so the trip reads like a
-            // document, not a phone screen pulled wide. Two columns get a wider cap,
-            // still short of edge-to-edge on a 13" landscape iPad.
-            .frame(maxWidth: horizontalSizeClass == .regular ? TripColumnsLayout.wideMax
-                                                             : TripColumnsLayout.stackedMax)
-            .frame(maxWidth: .infinity)
+            .id(tab)
         }
+    }
+
+    /// Brings the card a tile named into view (Weather, People are further down the Overview).
+    private func scrollingToAnchor<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        let page = content()
+        return ScrollViewReader { proxy in
+            page
+                .onChange(of: overviewAnchor) { _, anchor in
+                    guard let anchor else { return }
+                    withAnimation { proxy.scrollTo(anchor, anchor: .center) }
+                    overviewAnchor = nil
+                }
+        }
+    }
+
+    /// Travelers and Documents, and Home's packing count following this page's rows.
+    private func overviewExtras<V: View>(_ content: V) -> some View {
+        content
+            .foldSafeSheet(isPresented: $showTravelers, aboveShell: editsAboveShell) {
+                TravelerProfilesView()
+            }
+            .onChange(of: detail.loadedParts.contains(.packing) ? PackingCount.of(detail.packing) : nil) { _, count in
+                if let count { dashboard?.notePacking(count, for: trip.id) }
+            }
     }
 
     var body: some View {
-        foldAwareContent
+        overviewExtras(coverUpload(foldAwareContent.background(Theme.Colors.background)))
+        // A real control, so it may float: compact, and the page above it scrolls to its end.
+        .safeAreaInset(edge: .bottom, spacing: 0) { quickAddBar }
         .navigationTitle(current.name)
         #if !targetEnvironment(macCatalyst)
         .navigationBarTitleDisplayMode(.inline)
@@ -259,14 +611,42 @@ struct TripDetailView: View {
         .foldSafeSheet(isPresented: $showCapture, aboveShell: editsAboveShell) {
             QuickCaptureView(store: detail, trip: current, familyID: current.familyID)
         }
-        .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell) { res in
-            ReservationEditView(reservation: res).environment(detail)
+        .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell,
+                       onDismiss: { pendingAttachDoc = nil; quickEditorClosed() }) { res in
+            ReservationEditView(reservation: res, attachingDocument: pendingAttachDoc).environment(detail)
         }
-        .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell) { ctx in
+        .foldSafeSheet(item: $viewingReservation, aboveShell: editsAboveShell,
+                       onDismiss: openPendingEdit) { res in
+            BookingDetailView(
+                reservation: res, tripName: current.name,
+                screenshots: detail.documents.filter { $0.reservationID == res.id && $0.isImage },
+                onEdit: {
+                    // The editor opens from this sheet's onDismiss (no timed wait).
+                    pendingEdit = res
+                    viewingReservation = nil
+                },
+                onDelete: { await detail.deleteReservation(res) })
+        }
+        .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell,
+                       onDismiss: quickEditorClosed) { ctx in
             ItineraryActivityEditView(store: detail, activity: ctx.activity,
-                                      fromDayID: ctx.fromDayID, initialDate: ctx.date)
+                                      fromDayID: ctx.fromDayID, initialDate: ctx.date,
+                                      initialTitle: ctx.initialTitle)
                 .environment(detail)
         }
+        .foldSafeSheet(item: $editingExpense, aboveShell: editsAboveShell,
+                       onDismiss: quickEditorClosed) { expense in
+            ExpenseEditView(store: detail, expense: expense, travelerNames: current.travelers ?? [])
+        }
+        .foldSafeSheet(isPresented: $showAddPacking, aboveShell: editsAboveShell) {
+            PackingItemEditView(store: detail, existing: nil,
+                                travelers: PackingModel.travelers(of: current, among: family.members),
+                                defaultPerson: nil, defaultCategory: nil)
+        }
+        .foldSafeSheet(isPresented: $showAddTodo, aboveShell: editsAboveShell) {
+            TodoAddView(store: detail, familyID: current.familyID, existing: nil)
+        }
+        .navigationDestination(isPresented: $showNotes) { TripNotesEditorView(trip: current) }
         .foldSafeSheet(isPresented: $showMemories, aboveShell: editsAboveShell) {
             MemoriesView(store: detail, tripName: current.name)
         }
@@ -327,6 +707,163 @@ struct TripDetailView: View {
         .environment(\.sheetOwnerTripID, trip.id)
     }
 
+    // MARK: Quick add (redesign Q1)
+
+    private var quickAddBar: some View {
+        QuickAddBar(text: $quickText, tab: selectedTab, isTravel: current.kind.isTravel,
+                    kinds: QuickAddKind.allCases.filter { current.kind.isTravel || $0 != .packing },
+                    notice: quickNotice,
+                    submit: { quickPerform($0) },
+                    choose: { quickChoose($0) },
+                    undo: { quickUndoLast() },
+                    dismissNotice: { quickNotice = nil; quickUndo = nil })
+    }
+
+    /// Today when it falls inside the plan, else the first day (civil-day ordinals, no Date compare).
+    private var quickAddDate: Date {
+        let today = Date()
+        guard let start = current.departDate else { return today }
+        let t = ItineraryDisplay.key(of: today)
+        let s = ItineraryDisplay.key(of: start)
+        let e = current.returnDate.map { ItineraryDisplay.key(of: $0) } ?? s
+        return (t >= s && t <= e) ? today : start
+    }
+
+    /// A kind from the "+" menu: the typed text carries over when there is some, else the editor opens blank.
+    private func quickChoose(_ kind: QuickAddKind) {
+        if let route = QuickAddRouter.routeForced(kind, quickText) {
+            // A link kind with text that is not a link is not guessed at: go where links live.
+            if kind == .link, !QuickAddRouter.isLink(route.title) { select(.files); return }
+            quickPerform(route)
+            return
+        }
+        switch kind {
+        case .activity: editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate)
+        case .meal:     editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate,
+                                                               initialTitle: MealSlot.dinner.titlePrefix)
+        case .booking:  editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
+        case .packing:  showAddPacking = true
+        case .todo:     showAddTodo = true
+        case .expense:  editingExpense = quickExpense(title: nil, amount: nil)
+        case .note:     select(.files); showNotes = true
+        case .link, .file: select(.files)
+        case .photo:    showMemories = true
+        }
+    }
+
+    private func quickCount(_ kind: QuickAddKind) -> Int {
+        switch kind {
+        case .activity, .meal: detail.itinerary.reduce(0) { $0 + $1.activities.count }
+        case .booking: detail.reservations.count
+        case .expense: detail.expenses.count
+        default: 0
+        }
+    }
+
+    /// An editor quick add opened has closed: the typed text is used up only if it saved something
+    /// (a cancelled editor leaves the text in the field).
+    private func quickEditorClosed() {
+        guard let base = quickBaseline else { return }
+        quickBaseline = nil
+        if quickCount(base.kind) > base.count { quickText = "" }
+    }
+
+    private func quickExpense(title: String?, amount: Double?) -> Expense {
+        Expense(tripID: detail.tripID, description: title, amount: amount ?? 0,
+                spentOn: current.departDate ?? Date(), status: .purchased)
+    }
+
+    /// Opens the existing editor prefilled, or adds at once through the store's own methods. A
+    /// failed write is reported by the store, keeps the text, and publishes nothing.
+    private func quickPerform(_ route: QuickAddRoute) {
+        guard !quickBusy else { return }
+        let title = route.title
+        switch route.kind {
+        case .activity, .meal:
+            quickBaseline = (route.kind, quickCount(route.kind))
+            editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate,
+                                                   initialTitle: title)
+        case .booking:
+            quickBaseline = (.booking, quickCount(.booking))
+            editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other, title: title)
+        case .expense:
+            quickBaseline = (.expense, quickCount(.expense))
+            editingExpense = quickExpense(title: title, amount: route.amount)
+        case .note:
+            select(.files)
+            showNotes = true
+        case .photo:
+            showMemories = true
+        case .file:
+            select(.files)
+        case .packing, .todo, .link:
+            guard detail.hasLoaded else {
+                ActionErrors.shared.report("This plan is still loading. Try again in a moment.")
+                return
+            }
+            quickBusy = true
+            Task {
+                defer { quickBusy = false }
+                await quickAddAtOnce(route)
+            }
+        }
+    }
+
+    private func quickAddAtOnce(_ route: QuickAddRoute) async {
+        let title = route.title
+        switch route.kind {
+        case .packing:
+            let item = PackingItem(tripID: detail.tripID, memberID: nil, item: title)
+            guard await detail.savePacking(item) else { return }
+            quickDone("Added “\(title)” to packing", undo: { await detail.deletePacking(item) }, tab: .pack)
+        case .todo:
+            let todo = TripTodo(tripID: detail.tripID, familyID: current.familyID, title: title,
+                                sort: detail.todos.count, createdBy: family.currentMember?.userID)
+            guard await detail.saveTodo(todo) else { return }
+            quickDone("Added “\(title)” to your to-dos", undo: { await detail.deleteTodo(todo) }, tab: .pack)
+        case .link:
+            // Only travel plans show the documents group, so anything else saves to the Links group.
+            let saved: Bool
+            if current.kind.isTravel {
+                saved = await detail.addLink(familyID: current.familyID, url: title, title: nil,
+                                             createdBy: family.currentMember?.userID)
+            } else {
+                let url = title.contains("://") ? title : "https://\(title)"
+                saved = await detail.addLink(title: url, url: url)
+            }
+            guard saved else { return }
+            quickDone("Added the link", undo: nil, tab: .files)
+        default:
+            break
+        }
+    }
+
+    private func quickDone(_ message: String, undo: (() async -> Void)?, tab: TripPageTab) {
+        quickText = ""
+        select(tab)
+        quickUndo = undo
+        quickNotice = QuickAddNotice(message: message, canUndo: undo != nil)
+    }
+
+    private func quickUndoLast() {
+        guard let undo = quickUndo, !quickBusy else { return }
+        // Cleared first: a second tap must not delete twice.
+        quickUndo = nil
+        quickNotice = nil
+        quickBusy = true
+        Task {
+            defer { quickBusy = false }
+            await undo()
+        }
+    }
+
+    /// A booking detail's Edit: opens the editor once the detail sheet has finished closing.
+    private func openPendingEdit() {
+        guard let res = pendingEdit else { return }
+        pendingEdit = nil
+        editingReservation = res
+    }
+
     private func openPendingReview() {
         guard let parsed = pendingReview else { return }
         pendingReview = nil
@@ -377,159 +914,48 @@ startTime: current.startTime,
         }
     }
 
-    private var passportCallout: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label("Passport check", systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.bold())
-                .foregroundStyle(.orange)
-            ForEach(passportWarnings, id: \.name) { w in
-                Text(w.warning == .expired
-                     ? "\(w.name)'s passport is expired."
-                     : "\(w.name)'s passport expires within 6 months of departure — some countries require 6 months' validity.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-    }
+    // MARK: Cover upload
 
-    // MARK: Header + overview
-
-    // With a cover set, the photo itself is NOT a picker: Reframe and Change are
-    // two separate pills with nothing layered under either. Reframe used to float
-    // over a full-banner PhotosPicker, and taps on it fell through to the picker —
-    // "Reframe opens the photo picker" (her report, 2026-09-13). Before there's a
-    // cover, the whole banner stays one big "Add cover photo" target.
-    private var coverBanner: some View {
-        let hasCover = current.coverPhotoURL?.nilIfBlank != nil
-        return Group {
-            if hasCover {
-                AdjustableCoverImage(cover: current.coverPhotoURL,
-                                     focus: UnitPoint(x: current.coverFocusX, y: current.coverFocusY)) {
-                    Color.secondary.opacity(0.12)
-                }
-                .frame(height: 170)
-                .frame(maxWidth: .infinity)
-                // Adjust Cover previews at exactly this shape (see CoverCropView).
-                .onGeometryChange(for: CGFloat.self) { $0.size.width / max($0.size.height, 1) } action: {
-                    bannerAspect = $0
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(alignment: .bottom) {
-                    HStack {
-                        Button { showCoverCrop = true } label: {
-                            Label("Reframe", systemImage: "crop")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        PhotosPicker(selection: $coverItem, matching: .images) {
-                            Label("Change", systemImage: "camera.fill")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .glassSurface(in: Capsule(), fallback: .ultraThinMaterial)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
+    /// The picker for "Add cover" (a flag set by the header's Button, never a picker under the
+    /// banner) and the upload of a chosen photo. Change on a cover is its own PhotosPicker.
+    private func coverUpload<V: View>(_ content: V) -> some View {
+        content
+            .photosPicker(isPresented: $showCoverPicker, selection: $coverItem, matching: .images)
+            .onChange(of: coverItem) { _, item in
+                guard let item else { return }
+                Task {
+                    guard let jpeg = await item.loadUploadJPEG() else {
+                        coverError = "Couldn't read that photo. If it's stored in iCloud, open it in Photos once, then try again."
+                        coverItem = nil; return
                     }
-                    .padding(10)
+                    let ok = await trips.setTripCover(tripID: current.id, familyID: current.familyID, imageData: jpeg)
+                    if !ok { coverError = trips.errorMessage ?? "Upload failed. Check your connection." }
+                    coverItem = nil
                 }
-            } else {
-                PhotosPicker(selection: $coverItem, matching: .images) {
-                    ZStack {
-                        LinearGradient(colors: [Theme.Colors.brand.opacity(0.35), Theme.Colors.brand.opacity(0.15)],
-                                       startPoint: .top, endPoint: .bottom)
-                        Label("Add cover photo", systemImage: "photo.badge.plus").foregroundStyle(.white)
-                    }
-                    .frame(height: 170)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                }
-                .buttonStyle(.plain)
             }
-        }
-        .onChange(of: coverItem) { _, item in
-            guard let item else { return }
-            Task {
-                guard let jpeg = await item.loadUploadJPEG() else {
-                    coverError = "Couldn't read that photo. If it's stored in iCloud, open it in Photos once, then try again."
-                    coverItem = nil; return
-                }
-                let ok = await trips.setTripCover(tripID: current.id, familyID: current.familyID, imageData: jpeg)
-                if !ok { coverError = trips.errorMessage ?? "Upload failed. Check your connection." }
-                coverItem = nil
-            }
-        }
-        .alert("Couldn't add cover", item: $coverError) { _ in
-            Button("OK", role: .cancel) { coverError = nil }
-        } message: { message in Text(message) }
+            .alert("Couldn't add cover", item: $coverError) { _ in
+                Button("OK", role: .cancel) { coverError = nil }
+            } message: { message in Text(message) }
     }
 
-    private var header: some View {
-        VStack(spacing: 8) {
-            Text(current.countdownText)
-                .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                .foregroundStyle(current.isSomeday ? .purple : Theme.Colors.brand)
-            Text(TripFormat.dateRange(current.departDate, current.returnDate))
-                .font(.headline).foregroundStyle(.secondary)
-            if let length = current.lengthLabel {
-                Text(length)
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            // A live clock to the second while the plan is still ahead, and the
-            // start time that makes it exact.
-            if let start = current.startMoment, !current.isPast,
-               (current.daysUntilDeparture ?? -1) >= 0 {
-                LiveCountdown(target: start, hasExactTime: current.startTime != nil)
-                    .padding(.top, 6)
-                Button {
-                    editingStartTime = true
-                } label: {
-                    Label(TimeOfDay.label(current.startTime).map { "Starts at \($0)" } ?? "Add a start time",
-                          systemImage: "clock")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.borderless)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-    }
+    // MARK: Overview
 
-    @ViewBuilder
-    private var travelersStrip: some View {
-        if let travelers = current.travelers, !travelers.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(travelers, id: \.self) { name in
-                        VStack(spacing: 4) {
-                            PersonAvatar(name: name, avatarURL: family.members.first { $0.name == name }?.avatarURL, size: 44)
-                            Text(name.split(separator: " ").first.map(String.init) ?? name)
-                                .font(.caption).lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
+    /// Destination, status, transportation (travel kinds) and budget, as before.
+    private var keyFacts: [OverviewFact] {
+        var out: [OverviewFact] = []
+        if let dest = destinationName {
+            out.append(OverviewFact(title: current.kind.locationLabel, value: dest,
+                                    symbol: "mappin.and.ellipse", kind: .place))
         }
-    }
-
-    private var overview: some View {
-        VStack(spacing: 0) {
-            if let dest = destinationName { row(current.kind.locationLabel, dest, "mappin.and.ellipse") }
-            row("Status", current.status.label(for: current.kind), current.status.systemImage(for: current.kind))
-            if current.kind.isTravel, let transport = current.transportation?.nilIfBlank {
-                row("Transportation", transport, "car")
-            }
-            if let budget = TripFormat.money(current.budget) { row("Budget", budget, "dollarsign.circle") }
+        out.append(OverviewFact(title: "Status", value: current.status.label(for: current.kind),
+                                symbol: current.status.systemImage(for: current.kind), kind: .itinerary))
+        if current.kind.isTravel, let transport = current.transportation?.nilIfBlank {
+            out.append(OverviewFact(title: "Transportation", value: transport, symbol: "car", kind: .booking))
         }
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        if let budget = TripFormat.money(current.budget) {
+            out.append(OverviewFact(title: "Budget", value: budget, symbol: "dollarsign.circle", kind: .money))
+        }
+        return out
     }
 
     // MARK: Reservations
@@ -538,107 +964,93 @@ startTime: current.startTime,
         VStack(alignment: .leading, spacing: 10) {
             // "Bookings" for a party or dinner: venue, catering, tickets — not flights.
             sectionHeader(current.kind.isTravel ? "Reservations" : "Bookings") {
-                Menu {
-                    Button("Paste confirmation…", systemImage: "doc.on.clipboard") {
-                        showPasteReservation = true
-                    }
-                    Divider()
-                    ForEach(current.kind.bookingTypes, id: \.self) { type in
-                        Button(type.label, systemImage: type.systemImage) {
-                            editingReservation = Reservation(familyID: current.familyID,
-                                                             tripID: current.id, type: type)
-                        }
-                    }
-                } label: { Image(systemName: "plus.circle.fill").font(.title3) }
-                .accessibilityLabel("Add booking")
+                Menu { addBookingItems } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                    .accessibilityLabel("Add booking")
             }
 
             if detail.reservations.isEmpty {
                 emptyHint(current.kind.isTravel
                           ? "No flights, lodging, or bookings yet."
                           : "No bookings yet — venue, catering, rentals.")
+                Menu { addBookingItems } label: {
+                    Label("Add booking", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity).padding(Theme.Spacing.m)
+                        .foregroundStyle(DataKind.booking.color)
+                        .background(DataKind.booking.tint,
+                                    in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+                }
             } else {
-                ForEach(detail.reservationsByType, id: \.type) { group in
-                    ForEach(group.items) { res in
-                        ReservationCard(reservation: res)
-                            .onTapGesture { editingReservation = res }
-                            .contextMenu {
-                                Button("Edit") { editingReservation = res }
-                                if res.startAt != nil {
-                                    Button("Add to Calendar", systemImage: "calendar.badge.plus") {
-                                        Task { await addToCalendar(res) }
-                                    }
-                                }
-                                Button("Delete", role: .destructive) {
-                                    Task { await detail.deleteReservation(res) }
-                                }
-                            }
-                    }
+                let shots = screenshotCounts
+                ForEach(BookingGrouping.groups(detail.reservations)) { group in
+                    BookingCard(group: group, screenshotCounts: shots, actions: bookingActions)
                 }
             }
         }
+        // One dialog for every delete from a card's menu (the detail sheet has its own).
+        .confirmDelete(item: $deletingReservation,
+                       title: { "Delete \($0.title.nilIfBlank ?? $0.type.label)?" },
+                       message: { _ in "It is removed from this plan, along with its check-in and check-out on the itinerary. This can't be undone." }) { res in
+            Task { await detail.deleteReservation(res) }
+        }
+    }
+
+    @ViewBuilder private var addBookingItems: some View {
+        Button("Paste confirmation…", systemImage: "doc.on.clipboard") {
+            showPasteReservation = true
+        }
+        Divider()
+        ForEach(current.kind.bookingTypes, id: \.self) { type in
+            Button(type.label, systemImage: type.systemImage) {
+                editingReservation = Reservation(familyID: current.familyID,
+                                                 tripID: current.id, type: type)
+            }
+        }
+    }
+
+    /// Image documents attached to each booking (the "N screenshots" chip).
+    private var screenshotCounts: [UUID: Int] {
+        var counts: [UUID: Int] = [:]
+        for doc in detail.documents where doc.isImage {
+            if let id = doc.reservationID { counts[id, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    private var bookingActions: BookingActions {
+        BookingActions(
+            open: { viewingReservation = $0 },
+            edit: { editingReservation = $0 },
+            addToCalendar: { res in Task { await addToCalendar(res) } },
+            copyConfirmation: { UIPasteboard.general.string = $0 },
+            directions: { openURL($0) },
+            delete: { deletingReservation = $0 })
     }
 
     // MARK: Itinerary
 
     private var itinerarySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader(current.kind.isTravel ? "Itinerary" : "Schedule") {
-                Button {
-                    editingActivity = ItineraryEditContext(
-                        activity: nil, fromDayID: nil,
-                        date: current.departDate ?? detail.itineraryTimeline.first?.date ?? Date())
-                } label: { Image(systemName: "plus.circle.fill").font(.title3) }
-                .accessibilityLabel("Add activity")
-            }
-
-            if !detail.hasItinerary {
-                emptyHint(current.kind.isTravel
-                          ? "Plan a day-by-day schedule."
-                          : "Plan the schedule — when things happen.")
-            } else {
-                ForEach(detail.itineraryTimeline) { group in
-                    ItineraryDayTimeline(
-                        group: group,
-                        dayNumber: dayNumber(for: group.date),
-                        onTap: { entry in
-                            editingActivity = ItineraryEditContext(
-                                activity: entry.activity, fromDayID: entry.dayID, date: group.date)
-                        },
-                        onDelete: { entry in
-                            Task { await detail.deleteActivity(id: entry.activity.id, fromDayID: entry.dayID) }
-                        },
-                        onReorder: { ids, target in
-                            Task { await detail.reorderDay(date: group.date, moving: ids, before: target.activity.id) }
-                        })
-                }
-            }
-        }
-    }
-
-    /// "Day N" relative to the trip's departure (1-based); nil for a someday trip.
-    private func dayNumber(for date: Date) -> Int? {
-        guard let depart = current.departDate else { return nil }
-        let cal = Calendar.current
-        let n = cal.dateComponents([.day], from: cal.startOfDay(for: depart),
-                                   to: cal.startOfDay(for: date)).day ?? 0
-        return n >= 0 ? n + 1 : nil
+        ItinerarySection(store: detail, trip: current) { editingActivity = $0 }
     }
 
     private var notesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Notes").font(.title3.bold())
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            SectionHeader(kind: .note, title: "Notes")
             NavigationLink { TripNotesEditorView(trip: current) } label: {
-                HStack {
-                    Image(systemName: "note.text").foregroundStyle(Theme.Colors.brand)
+                HStack(spacing: Theme.Spacing.s) {
                     Text(notesPreview ?? (current.kind.isTravel ? "Add trip notes" : "Add notes"))
-                        .foregroundStyle(notesPreview == nil ? .secondary : .primary)
-                        .lineLimit(2)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(notesPreview == nil ? Color.secondary : FamilyPalette.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                    Spacer(minLength: Theme.Spacing.s)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
-                .padding()
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                .padding(Theme.Spacing.m)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .horizonCard()
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -652,17 +1064,6 @@ startTime: current.startTime,
         guard let notes = current.notesContent, !notes.isEmpty else { return nil }
         return notes.first { ($0.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) }?.text
             ?? "Trip notes"
-    }
-
-    private var somedayCallout: some View {
-        VStack(spacing: 10) {
-            Label("This is a someday trip", systemImage: "sparkles").font(.headline)
-            Text("Add dates to move it into your upcoming trips.")
-                .font(.callout).foregroundStyle(.secondary)
-            Button("Add dates") { openEditor() }.buttonStyle(.borderedProminent)
-        }
-        .frame(maxWidth: .infinity).padding()
-        .background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: Helpers
@@ -748,18 +1149,6 @@ startTime: current.startTime,
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding().background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
     }
-
-    private func row(_ title: String, _ value: String, _ icon: String) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(.secondary)
-                Spacer()
-                Text(value).multilineTextAlignment(.trailing)
-            }
-            .padding(.horizontal).padding(.vertical, 12)
-            Divider().padding(.leading)
-        }
-    }
 }
 
 // MARK: - Layout
@@ -793,44 +1182,47 @@ struct TabletopFold: Equatable {
     }
 }
 
-/// Trip detail's three bands: A (who, where, weather), B (the plan: reservations +
-/// itinerary), C (notes, todos, packing, money, documents, links).
+/// Trip detail's tab content in columns. Stacked (a phone, a pane under 640 pt, or an
+/// accessibility text size: `allowsColumns` false) every child runs top to bottom.
 ///
-/// Stacked — a phone, or any column too narrow for two — they run A, B, C, the
-/// order the screen has always read in. Side by side, B sits in its own column
-/// beside A-over-C, so the itinerary is next to the details instead of below them.
+/// Side by side: with three children the first sits over the third in the left column and the
+/// second fills the right (itinerary tab: bookings over map and places | itinerary); with two,
+/// one column each. Any other count stacks.
 ///
-/// The size class decides whether columns are WANTED (`allowsColumns`); the
-/// column minimum only decides whether they FIT in this particular pane. That
-/// second check is needed because a regular-width split-view detail pane can be
-/// as narrow as a phone (iPad portrait with the list showing, the Duo), and two
-/// 250pt columns of reservation cards would be worse than one.
+/// The size class and text size decide whether columns are WANTED (`allowsColumns`); the
+/// column minimum only decides whether they FIT in this particular pane (a regular-width
+/// split-view detail pane can be as narrow as a phone: iPad portrait with the list showing,
+/// the Duo).
 ///
-/// A `Layout` rather than an if/else between two view trees: the same three
-/// subviews are only placed differently, so crossing the threshold (rotation,
-/// Stage Manager, the Duo folding) keeps every section's state.
+/// A `Layout` rather than an if/else between two view trees: the same subviews are only
+/// placed differently, so crossing the threshold (rotation, Stage Manager, the Duo folding)
+/// keeps every section's state.
 struct TripColumnsLayout: Layout {
     var allowsColumns: Bool
     var spacing: CGFloat = 20
-    /// Narrowest a column may be: a phone's content width.
-    var minColumn: CGFloat = 340
+    /// Narrowest a column may be. 310 x 2 + spacing = 640 pt of pane (T1; was 700).
+    var minColumn: CGFloat = 310
 
     static let stackedMax: CGFloat = 672
     static let wideMax: CGFloat = 1120
 
-    private func sideBySide(_ width: CGFloat) -> Bool {
-        allowsColumns && width >= minColumn * 2 + spacing
+    private func sideBySide(_ width: CGFloat, count: Int) -> Bool {
+        (count == 2 || count == 3) && allowsColumns && width >= minColumn * 2 + spacing
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposed = proposal.width ?? Self.stackedMax
         let width = proposed.isFinite ? proposed : Self.stackedMax
-        if subviews.count == 3, sideBySide(width) {
+        if sideBySide(width, count: subviews.count) {
             let column = ProposedViewSize(width: (width - spacing) / 2, height: nil)
-            let left = subviews[0].sizeThatFits(column).height + spacing
-                + subviews[2].sizeThatFits(column).height
-            let right = subviews[1].sizeThatFits(column).height
-            return CGSize(width: width, height: max(left, right))
+            if subviews.count == 3 {
+                let left = subviews[0].sizeThatFits(column).height + spacing
+                    + subviews[2].sizeThatFits(column).height
+                let right = subviews[1].sizeThatFits(column).height
+                return CGSize(width: width, height: max(left, right))
+            }
+            let h = subviews.map { $0.sizeThatFits(column).height }.max() ?? 0
+            return CGSize(width: width, height: h)
         }
         let column = ProposedViewSize(width: min(width, Self.stackedMax), height: nil)
         let heights = subviews.map { $0.sizeThatFits(column).height }
@@ -839,15 +1231,21 @@ struct TripColumnsLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        if subviews.count == 3, sideBySide(bounds.width) {
+        if sideBySide(bounds.width, count: subviews.count) {
             let w = (bounds.width - spacing) / 2
             let column = ProposedViewSize(width: w, height: nil)
-            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
-            let aHeight = subviews[0].sizeThatFits(column).height
-            subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.minY + aHeight + spacing),
-                              anchor: .topLeading, proposal: column)
-            subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
-                              anchor: .topLeading, proposal: column)
+            if subviews.count == 3 {
+                subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
+                let aHeight = subviews[0].sizeThatFits(column).height
+                subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.minY + aHeight + spacing),
+                                  anchor: .topLeading, proposal: column)
+                subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
+                                  anchor: .topLeading, proposal: column)
+            } else {
+                subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: column)
+                subviews[1].place(at: CGPoint(x: bounds.minX + w + spacing, y: bounds.minY),
+                                  anchor: .topLeading, proposal: column)
+            }
             return
         }
         let w = min(bounds.width, Self.stackedMax)
@@ -858,46 +1256,6 @@ struct TripColumnsLayout: Layout {
             subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: column)
             y += subview.sizeThatFits(column).height + spacing
         }
-    }
-}
-
-// MARK: - Cards
-
-private struct ReservationCard: View {
-    let reservation: Reservation
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: reservation.type.systemImage)
-                .font(.title3).foregroundStyle(Theme.Colors.brand)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(reservation.title).font(.headline)
-                if let when = whenText { Text(when).font(.caption).foregroundStyle(.secondary) }
-                if let conf = reservation.confirmationNumber?.nilIfBlank {
-                    Text("Conf: \(conf)").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if let cost = TripFormat.money(reservation.costDollars) {
-                Text(cost).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding().background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var whenText: String? {
-        guard let start = reservation.startAt else { return nil }
-        let s = start.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        if let end = reservation.endAt {
-            // Include the end date when check-out is on a different day (a
-            // multi-night stay), otherwise just the time.
-            let e = Calendar.current.isDate(start, inSameDayAs: end)
-                ? end.formatted(.dateTime.hour().minute())
-                : end.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-            return "\(s) → \(e)"
-        }
-        return s
     }
 }
 

@@ -153,16 +153,24 @@ struct NextUpView: View {
 
             Spacer(minLength: 0)
 
+            if !prefix(daysAway: daysAway, daysLeft: daysLeft).isEmpty {
+                Text(prefix(daysAway: daysAway, daysLeft: daysLeft))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
             Text(bigNumber(daysAway: daysAway, daysLeft: daysLeft))
                 // Fixed size on purpose: the widget canvas is fixed, minimumScaleFactor already shrinks it, and the numeral is a graphic.
                 .font(.system(size: 44, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
                 .contentTransition(.numericText())
-            Text(caption(daysAway: daysAway, daysLeft: daysLeft))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1)
+            if !caption(daysAway: daysAway, daysLeft: daysLeft).isEmpty {
+                Text(caption(daysAway: daysAway, daysLeft: daysLeft))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
 
             Text(item.title)
                 .font(.headline)
@@ -183,6 +191,10 @@ struct NextUpView: View {
 
     private func bigNumber(daysAway: Int, daysLeft: Int?) -> String {
         HorizonWidgetSnapshot.labels(daysAway: daysAway, daysLeft: daysLeft).big
+    }
+
+    private func prefix(daysAway: Int, daysLeft: Int?) -> String {
+        HorizonWidgetSnapshot.labels(daysAway: daysAway, daysLeft: daysLeft).prefix
     }
 
     private func caption(daysAway: Int, daysLeft: Int?) -> String {

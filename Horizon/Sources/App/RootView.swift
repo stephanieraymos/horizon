@@ -12,6 +12,8 @@ import SupabaseSessionKit
 final class DeepLinkRouter {
     var pendingTripID: UUID?
     var pendingEventID: UUID?
+    /// A People birthday (`horizon://birthday/<member id>`): it has no `fam_events` row.
+    var pendingBirthdayMemberID: UUID?
 
     func handle(_ url: URL) {
         guard url.scheme == "horizon",
@@ -19,6 +21,7 @@ final class DeepLinkRouter {
         switch url.host {
         case "trip":  pendingTripID = id
         case "event": pendingEventID = id
+        case "birthday": pendingBirthdayMemberID = id
         default:      break
         }
     }
@@ -28,9 +31,32 @@ final class DeepLinkRouter {
         URL(string: "horizon://trip/\(id.uuidString)")
     }
 
+    /// A link to a People birthday, which is synthesized from the member and has no event row.
+    static func link(forBirthdayOf memberID: UUID) -> URL? {
+        URL(string: "horizon://birthday/\(memberID.uuidString)")
+    }
+
     /// A shareable link to a standalone event / key date / birthday countdown.
     static func link(forEvent id: UUID) -> URL? {
         URL(string: "horizon://event/\(id.uuidString)")
+    }
+}
+
+/// A countdown opened from a link, in a sheet: its detail with a Done button.
+private struct DeepLinkedCountdown: View {
+    let event: FamilyEvent
+    let isFromPeople: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            CountdownDetailView(event: event, isFromPeople: isFromPeople)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel()
+                    }
+                }
+        }
     }
 }
 
@@ -100,6 +126,11 @@ struct RootView: View {
             #if DEBUG
             if DemoMode.isActive {
                 DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode, tripSetup: tripSetup)
+                DemoMode.seedDates(dates, family: family)
+                DemoMode.seedTravelers(travelerProfiles, family: family)
+                DemoMode.applyState(trips: trips, events: events, dates: dates)
+                DemoMode.seedDashboard(dashboard, trips: trips)
+                DemoMode.applyRoute(trips: trips, continuity: continuity)
                 return
             }
             #endif
@@ -145,12 +176,19 @@ struct RootView: View {
         )) { trip in
             NavigationStack { TripDetailView(trip: trip) }
         }
-        // Present a deep-linked standalone event (opens its editor/detail).
+        // A deep-linked countdown opens its detail (the live clock), not the editor; Edit is inside.
         .sheet(item: Binding(
             get: { deepLink.pendingEventID.flatMap { id in events.events.first { $0.id == id } } },
             set: { if $0 == nil { deepLink.pendingEventID = nil } }
         )) { event in
-            EventEditView(existing: event)
+            DeepLinkedCountdown(event: event, isFromPeople: false)
+        }
+        // A deep-linked People birthday opens its detail.
+        .sheet(item: Binding(
+            get: { deepLink.pendingBirthdayMemberID.flatMap { id in family.birthdayEvents.first { $0.id == id } } },
+            set: { if $0 == nil { deepLink.pendingBirthdayMemberID = nil } }
+        )) { event in
+            DeepLinkedCountdown(event: event, isFromPeople: true)
         }
     }
 

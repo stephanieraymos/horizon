@@ -14,6 +14,23 @@ import AppShellKit
 enum DemoMode {
     static var isActive: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonDemo") }
 
+    /// `-HorizonShortHeader`: preview the shorter trip header on compact width.
+    static var shortHeader: Bool { ProcessInfo.processInfo.arguments.contains("-HorizonShortHeader") }
+
+    /// The seeded plans whose detail differs: "Sunday at the lake" (one day, nearly empty) and
+    /// "Yosemite" (finished, with things left over). Ids are new each launch, so kept at seed.
+    @MainActor private static var oneDayTripID: UUID?
+    @MainActor private static var finishedTripID: UUID?
+
+    /// Alex's passport runs out within six months of Maui and Tahoe, so the passport check shows.
+    @MainActor
+    static func seedTravelers(_ store: TravelerProfilesStore, family: FamilyStore) {
+        guard let alex = family.members.first(where: { $0.name == "Alex" }) else { return }
+        let expiry = Calendar.current.date(byAdding: .day, value: 90, to: Date())
+        store.replaceForDemo([TravelerProfile(familyID: alex.familyID, memberID: alex.id,
+                                              passportNumber: "DEMO0000", passportExpiry: expiry)])
+    }
+
     /// `-HorizonDemoState loading|failed|empty`: which load state the screens should show.
     enum State: String, Equatable { case loading, failed, empty }
 
@@ -124,12 +141,27 @@ enum DemoMode {
             {"text":"the club level","link":"https://example.com"},{"text":" soon"}]},
             {"id":"6F1C2E2A-1B7E-4B2B-9C3E-0A1B2C3D4F02","type":"callout","emoji":"💡","text":"Deposit due Friday"}]
             """.utf8))
+        // A cached forecast for the trip under way, under the key the weather card looks for, so
+        // the Today card and day headers have chips without a request.
+        let dayKey = DateFormatter()
+        dayKey.locale = Locale(identifier: "en_US_POSIX")
+        dayKey.dateFormat = "yyyy-MM-dd"
+        let tahoeWeather = WeatherCache(
+            key: "south lake tahoe|\(dayKey.string(from: today))|\(dayKey.string(from: day(2)))",
+            resolvedName: "South Lake Tahoe", fetchedAt: Date(),
+            from: (0...2).map { DailyWeather(date: day($0), tempMax: Double(74 - $0 * 3), tempMin: 48,
+                                             precipProbability: nil, code: $0 == 2 ? 3 : 0) })
+
         trips.trips = [
             maui,
-            Trip(familyID: familyID, name: "Tahoe weekend", kind: .trip, destination: "South Lake Tahoe",
-                 departDate: day(-1), returnDate: day(2),
-                 // She is on this one: Trip Mode (horizon#22) reads it through the real rule.
-                 travelers: ["Stephanie", "Alex"], status: .inProgress),
+            {
+                var t = Trip(familyID: familyID, name: "Tahoe weekend", kind: .trip, destination: "South Lake Tahoe",
+                             departDate: day(-1), returnDate: day(2),
+                             // She is on this one: Trip Mode (horizon#22) reads it through the real rule.
+                             travelers: ["Stephanie", "Alex"], status: .inProgress)
+                t.weatherCache = tahoeWeather
+                return t
+            }(),
             Trip(familyID: familyID, name: "Disneyland", kind: .trip, destination: "Anaheim",
                  departDate: day(38), returnDate: day(41), status: .planning),
             {
@@ -151,6 +183,9 @@ enum DemoMode {
             Trip(familyID: familyID, name: "Sunday at the lake", kind: .gathering, destination: "Folsom Lake",
                  departDate: day(5), status: .booked),
         ]
+
+        oneDayTripID = trips.trips.first { $0.name == "Sunday at the lake" }?.id
+        finishedTripID = trips.trips.first { $0.name == "Yosemite" }?.id
 
         // Trip Mode waits on trips, family and its own store; seeded data is loaded data.
         trips.hasLoaded = true
@@ -246,6 +281,9 @@ enum DemoMode {
         if state == .empty { rows = []; todos = [] }
         homeReservations = rows
         dashboard.replaceForDemo(rows, todos: todos)
+        for t in trips.trips {
+            dashboard.notePacking(PackingCount.of(detailSnapshot(tripID: t.id).packing ?? []), for: t.id)
+        }
     }
 
     /// Date nights for the Dates tab: an upcoming one with a photo and who's going, an idea, a memory.
@@ -290,6 +328,33 @@ enum DemoMode {
         let today = cal.startOfDay(for: Date())
         // Ids derived from the trip, so a reload keeps the same rows (and the same dismissals).
         func stable(_ n: UInt8) -> UUID { var u = tripID.uuid; u.15 ^= n; return UUID(uuid: u) }
+        func pack(_ n: UInt8, _ item: String, _ checked: Bool) -> PackingItem {
+            PackingItem(id: stable(n), tripID: tripID, memberID: nil, item: item, checked: checked)
+        }
+        // One day: tickets only, so the other tools are offered under "Add to this plan".
+        if tripID == oneDayTripID {
+            let tickets = Reservation(id: stable(41), familyID: familyID, tripID: tripID, type: .event,
+                                      title: "Boat rental", startAt: cal.date(byAdding: .day, value: 5, to: today))
+            return TripDetailStore.LoadSnapshot(
+                reservations: [tickets], itinerary: [], packing: [], documents: [], todos: [],
+                tripPlaces: [], links: [], expenses: ([], []), bankMarks: [], pairDismissals: [])
+        }
+        // Finished: an open to-do, unpacked items and some spend for the Wrap up card.
+        if tripID == finishedTripID {
+            let back = cal.date(byAdding: .day, value: -40, to: today)!
+            return TripDetailStore.LoadSnapshot(
+                reservations: [], itinerary: [],
+                packing: [pack(51, "Tent", true), pack(52, "Headlamp", true), pack(53, "Bear canister", false),
+                          pack(54, "Camp chairs", false)],
+                documents: [],
+                todos: [TripTodo(id: stable(55), tripID: tripID, familyID: familyID, title: "Freeze water bottles", sort: 0),
+                        TripTodo(id: stable(56), tripID: tripID, familyID: familyID, title: "Book the shuttle",
+                                 done: true, sort: 1)],
+                tripPlaces: [], links: [],
+                expenses: ([Expense(id: stable(57), tripID: tripID, category: "Lodging", description: "Cabin",
+                                    amount: 420, spentOn: back)], []),
+                bankMarks: [], pairDismissals: [])
+        }
         let reservations0 = [
             Reservation(id: stable(21), familyID: familyID, tripID: tripID, type: .lodging, title: "Lakeside Inn",
                         startAt: today, address: "4081 Lake Tahoe Blvd, South Lake Tahoe, CA", sort: 0),
@@ -364,7 +429,10 @@ enum DemoMode {
             TripTodo(tripID: tripID, familyID: familyID, title: "Charge the camera", sort: 2),
         ]
         return TripDetailStore.LoadSnapshot(
-            reservations: reservations, itinerary: itinerary, packing: [], documents: photos,
+            reservations: reservations, itinerary: itinerary,
+            packing: [pack(61, "Swimsuits", true), pack(62, "Sunscreen", true), pack(63, "Life jackets", false),
+                      pack(64, "Hiking boots", false)],
+            documents: photos,
             todos: todos, tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
             bankMarks: bankLinks, pairDismissals: [])
     }

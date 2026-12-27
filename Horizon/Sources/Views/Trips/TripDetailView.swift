@@ -10,6 +10,8 @@ struct TripDetailView: View {
     @Environment(TravelerProfilesStore.self) private var travelerProfiles
     @Environment(EventsStore.self) private var events
     @Environment(TripModeStore.self) private var tripMode
+    /// Home's cache of this plan's packing count, kept in step while the page is open.
+    @Environment(DashboardStore.self) private var dashboard: DashboardStore?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -62,6 +64,9 @@ struct TripDetailView: View {
     @State private var showAddPacking = false
     @State private var showAddTodo = false
     @State private var showNotes = false
+    @State private var showTravelers = false
+    /// A tile asked for a card further down the Overview.
+    @State private var overviewAnchor: OverviewAnchor?
 
     init(trip: Trip, editsAboveShell: Bool = false) {
         self.trip = trip
@@ -153,23 +158,149 @@ struct TripDetailView: View {
         }
     }
 
-    /// Trip Mode, Next up, key facts | who's going (passport check on top), Trip setup, weather.
-    /// Stacked, that reads Trip Mode first, then Next up, facts, people, setup, weather.
+    /// Wrap up (finished), Trip Mode, Today (under way), Next up, key facts | who's going (passport
+    /// check on top), Trip setup, weather, then a tile for every tool.
     private var overviewTab: some View {
-        TripColumnsLayout(allowsColumns: wantsColumns) {
+        let wrap = wrapUpRows
+        return TripColumnsLayout(allowsColumns: wantsColumns) {
             VStack(spacing: 20) {
+                if !wrap.isEmpty { WrapUpCard(rows: wrap, open: { select($0) }) }
                 TripModeCard(trip: current)
-                nextUpCard
+                todayCard
+                // The wrap up already says what is left on a finished plan.
+                if wrap.isEmpty { nextUpCard }
                 OverviewKeyFactsCard(facts: keyFacts)
             }
             VStack(spacing: 20) {
-                peopleCards
+                peopleCards.id(OverviewAnchor.people)
                 TripSetupSection(trip: current)
                 TripWeatherSection(
                     trip: current,
                     destinationName: trips.destination(for: current)?.name ?? current.destination,
                     place: weatherPlace)
+                    .id(OverviewAnchor.weather)
+                toolTiles
             }
+        }
+    }
+
+    // MARK: Wrap up, Today, tiles
+
+    private var phase: TripPhase {
+        TripPhase.of(depart: current.departDate, return: current.returnDate, today: Date())
+    }
+
+    /// Only for a finished plan, and only from collections that have loaded.
+    private var wrapUpRows: [WrapUpRow] {
+        guard phase == .finished else { return [] }
+        let packingKnown = current.kind.isTravel && detail.loadedParts.contains(.packing)
+        return WrapUp.rows(
+            todos: detail.loadedParts.contains(.todos)
+                ? (open: detail.todos.filter { !$0.done }.count, total: detail.todos.count) : nil,
+            packing: packingKnown
+                ? (unpacked: detail.packing.filter { !$0.checked }.count, total: detail.packing.count) : nil,
+            spent: detail.loadedParts.contains(.expenses) ? detail.spend.spent : nil)
+    }
+
+    @ViewBuilder private var todayCard: some View {
+        if phase == .underWay, detail.hasLoaded {
+            let now = Date()
+            let rows = TripPhase.rows(
+                on: now,
+                in: ItineraryDisplay.plans(groups: detail.itineraryTimeline, reservations: detail.reservations,
+                                           tripStart: current.departDate, tripEnd: current.returnDate))
+            TodayCard(
+                date: now, rows: rows,
+                weather: DayWeather.day(for: now, cache: current.weatherCache, now: now),
+                toggle: { row in Task { await detail.setActivityDone(id: row.activity.id, done: nil) } },
+                edit: { row in
+                    editingActivity = ItineraryEditContext(activity: row.activity, fromDayID: row.entry.dayID, date: now)
+                },
+                add: { editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: now) },
+                allDays: { select(.itinerary) })
+        }
+    }
+
+    private var toolInput: TripToolInput {
+        let parts = detail.loadedParts
+        var input = TripToolInput(isTravel: current.kind.isTravel)
+        if detail.hasLoaded { input.bookings = detail.reservations.count }
+        if parts.contains(.packing) {
+            input.packing = PackingCount.of(detail.packing)
+        }
+        if parts.contains(.todos) {
+            input.todos = (detail.todos.filter { !$0.done }.count, detail.todos.count)
+        }
+        if parts.contains(.expenses) {
+            // With nothing typed and the bank links unread, "no spend" is not known.
+            if !detail.expenses.isEmpty || detail.bankMarks != nil {
+                input.money = (detail.spend.spent, detail.expenses.count)
+            }
+        }
+        input.hasNotes = current.notesUnreadable || !(current.notesContent ?? []).isEmpty
+        if parts.contains(.documents) { input.photos = detail.documents.filter(\.isImage).count }
+        let hasPlace = weatherPlace != nil || destinationName != nil
+        if let depart = current.departDate, hasPlace {
+            let toStart = ItineraryDisplay.key(of: depart) - ItineraryDisplay.key(of: Date())
+            if toStart > WeatherService.forecastWindowDays {
+                input.weather = .notYet
+            } else if !(current.weatherCache?.days.isEmpty ?? true) {
+                input.weather = phase == .finished ? .past : .forecast
+            } else {
+                input.weather = .unknown
+            }
+        } else {
+            input.weather = .missing
+        }
+        // A party's guests live in their own section's store, so their number isn't known here.
+        if current.kind.isTravel { input.people = (current.travelers ?? []).count }
+        return input
+    }
+
+    /// Every tool, with a count where one is loaded. A one-day plan splits them: what has
+    /// something, then "Add to this plan" for what is empty, opening the editor straight away.
+    @ViewBuilder private var toolTiles: some View {
+        let tiles = TripToolTile.build(toolInput)
+        if TripHeaderRules.isOneDay(depart: current.departDate, return: current.returnDate) {
+            let filled = tiles.filter { !$0.isEmpty }
+            let empty = tiles.filter(\.isEmpty)
+            if !filled.isEmpty {
+                TripToolGrid(title: "Everything on this plan", tiles: filled, open: openTool)
+            }
+            if !empty.isEmpty {
+                TripToolGrid(title: "Add to this plan", tiles: empty, open: addTool)
+            }
+        } else {
+            TripToolGrid(title: "Everything on this plan", tiles: tiles, open: openTool)
+        }
+    }
+
+    private func openTool(_ tile: TripToolTile) {
+        switch tile.tool {
+        case .bookings:        select(.itinerary)
+        case .packing, .todos: select(.pack)
+        case .money:           select(.money)
+        case .notes:           if tile.isEmpty { select(.files) } else { showNotes = true }
+        case .photos:          if tile.isEmpty { addPhotos() } else { showMemories = true }
+        case .weather:         if tile.isEmpty { openEditor() } else { overviewAnchor = .weather }
+        case .people:          if tile.isEmpty && current.kind.isTravel { openEditor() } else { overviewAnchor = .people }
+        }
+    }
+
+    /// A trip's photos are added in its Documents group; other plans have none, only the Mood Board.
+    private func addPhotos() {
+        if current.kind.isTravel { select(.files) } else { showMoodBoard = true }
+    }
+
+    private func addTool(_ tile: TripToolTile) {
+        switch tile.tool {
+        case .bookings: editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other)
+        case .packing:  showAddPacking = true
+        case .todos:    showAddTodo = true
+        case .money:    editingExpense = quickExpense(title: nil, amount: nil)
+        case .notes:    showNotes = true
+        case .photos:   addPhotos()
+        case .weather, .people: openEditor()
         }
     }
 
@@ -193,11 +324,12 @@ struct TripDetailView: View {
         let notices = passportWarnings.map { PassportNotice(name: $0.name, expired: $0.warning == .expired) }
         if current.kind.isTravel {
             if !(current.travelers ?? []).isEmpty || !notices.isEmpty {
-                OverviewTravellersCard(names: current.travelers ?? [], notices: notices)
+                OverviewTravellersCard(names: current.travelers ?? [], notices: notices,
+                                       openDocuments: { showTravelers = true })
             }
         } else {
             if !notices.isEmpty {
-                PassportCheckRow(notices: notices)
+                PassportCheckRow(notices: notices, open: { showTravelers = true })
                     .padding(Theme.Spacing.m)
                     .horizonCard()
             }
@@ -306,12 +438,14 @@ struct TripDetailView: View {
     private func tabletopLayout(_ fold: TabletopFold) -> some View {
         let tab = selectedTab
         return VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 12) {
-                    tabRail
-                    tabBody(tab)
+            scrollingToAnchor {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        tabRail
+                        tabBody(tab)
+                    }
+                    .padding()
                 }
-                .padding()
             }
             .frame(height: fold.upperHeight)
             Color.clear.frame(height: fold.bandHeight)
@@ -339,34 +473,60 @@ struct TripDetailView: View {
         // document, not a phone screen pulled wide. Two columns get a wider cap,
         // still short of edge-to-edge on a 13" landscape iPad.
         let maxWidth = horizontalSizeClass == .regular ? TripColumnsLayout.wideMax : TripColumnsLayout.stackedMax
-        return ScrollView {
-            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                pageHeader
-                    .padding(.horizontal)
-                    .padding(.top, Theme.Spacing.s)
-                    .frame(maxWidth: maxWidth)
-                    .frame(maxWidth: .infinity)
-                Section {
-                    VStack(spacing: 0) { tabBody(tab) }
+        return scrollingToAnchor {
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    pageHeader
                         .padding(.horizontal)
-                        .padding(.top, Theme.Spacing.m)
-                        .padding(.bottom, Theme.Spacing.l)
-                        .frame(maxWidth: maxWidth)
-                        .frame(maxWidth: .infinity)
-                } header: {
-                    tabRail
                         .padding(.top, Theme.Spacing.s)
                         .frame(maxWidth: maxWidth)
                         .frame(maxWidth: .infinity)
-                        .background(Theme.Colors.background)
+                    Section {
+                        VStack(spacing: 0) { tabBody(tab) }
+                            .padding(.horizontal)
+                            .padding(.top, Theme.Spacing.m)
+                            .padding(.bottom, Theme.Spacing.l)
+                            .frame(maxWidth: maxWidth)
+                            .frame(maxWidth: .infinity)
+                    } header: {
+                        tabRail
+                            .padding(.top, Theme.Spacing.s)
+                            .frame(maxWidth: maxWidth)
+                            .frame(maxWidth: .infinity)
+                            .background(Theme.Colors.background)
+                    }
                 }
             }
+            .id(tab)
         }
-        .id(tab)
+    }
+
+    /// Brings the card a tile named into view (Weather, People are further down the Overview).
+    private func scrollingToAnchor<V: View>(@ViewBuilder _ content: () -> V) -> some View {
+        let page = content()
+        return ScrollViewReader { proxy in
+            page
+                .onChange(of: overviewAnchor) { _, anchor in
+                    guard let anchor else { return }
+                    withAnimation { proxy.scrollTo(anchor, anchor: .center) }
+                    overviewAnchor = nil
+                }
+        }
+    }
+
+    /// Travelers and Documents, and Home's packing count following this page's rows.
+    private func overviewExtras<V: View>(_ content: V) -> some View {
+        content
+            .foldSafeSheet(isPresented: $showTravelers, aboveShell: editsAboveShell) {
+                TravelerProfilesView()
+            }
+            .onChange(of: detail.loadedParts.contains(.packing) ? PackingCount.of(detail.packing) : nil) { _, count in
+                if let count { dashboard?.notePacking(count, for: trip.id) }
+            }
     }
 
     var body: some View {
-        coverUpload(foldAwareContent.background(Theme.Colors.background))
+        overviewExtras(coverUpload(foldAwareContent.background(Theme.Colors.background)))
         // A real control, so it may float: compact, and the page above it scrolls to its end.
         .safeAreaInset(edge: .bottom, spacing: 0) { quickAddBar }
         .navigationTitle(current.name)

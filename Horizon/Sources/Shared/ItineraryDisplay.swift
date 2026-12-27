@@ -124,7 +124,7 @@ enum ItineraryDisplay {
         ItineraryActivity(id: id, time: activity.time, title: activity.title,
                           locationName: activity.locationName, mapsURL: activity.mapsURL,
                           notes: copyNotes(of: activity, dayOffset: dayOffset),
-                          done: nil, reservationID: nil, sort: nil, costCents: nil)
+                          done: nil, reservationID: nil, sort: nil, costCents: nil, extra: activity.extra)
     }
 
     // MARK: Merging rows per date

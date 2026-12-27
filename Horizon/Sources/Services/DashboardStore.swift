@@ -22,6 +22,12 @@ final class DashboardStore {
     private(set) var todosFailed = false
     /// The plans whose to-dos are asked for: the upcoming ones (set by Home from its trips).
     private(set) var todoScope: [UUID] = []
+    /// Packing counts by plan, for Home's hero. No entry = unknown (never shown as zero).
+    private(set) var packingCounts: [UUID: PackingCount] = [:]
+    @ObservationIgnored private var packingLoadedAt: [UUID: Date] = [:]
+    @ObservationIgnored private var packingFlights: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var packingGeneration: [UUID: Int] = [:]
+    static let packingRowLimit = 500
     /// Ticked here and not yet seen as done by a fetch, so a fetch that started before the write
     /// cannot bring the row back.
     @ObservationIgnored private var locallyDone: Set<UUID> = []
@@ -75,6 +81,51 @@ final class DashboardStore {
         confirmedAt[todo.id] = fetchSeq
     }
 
+    private struct PackedRow: Decodable { let checked: Bool? }
+
+    /// One plan's packed / total, single-flight and at most once a minute unless `force`.
+    /// A failed or cut-off read publishes nothing.
+    func loadPacking(tripID: UUID, force: Bool = false) async {
+        #if DEBUG
+        guard !DemoMode.isActive else { return }
+        #endif
+        if !force {
+            if let flight = packingFlights[tripID] { await flight.value; return }
+            if let at = packingLoadedAt[tripID], Date().timeIntervalSince(at) < 60 { return }
+        }
+        let generation = (packingGeneration[tripID] ?? 0) + 1
+        packingGeneration[tripID] = generation
+        let epoch = LoadEpoch.current
+        let task = Task { [weak self] in
+            #if DEBUG
+            PerfProbe.hit("load.dashboard.packing")
+            #endif
+            let rows: [PackedRow]
+            do {
+                rows = try await supabase.from("fam_trip_packing")
+                    .select("checked").eq("trip_id", value: tripID)
+                    .order("id").limit(Self.packingRowLimit)
+                    .execute().value
+            } catch { return }
+            guard let self, LoadFlight.isCurrent(epoch), self.packingGeneration[tripID] == generation,
+                  rows.count < Self.packingRowLimit else { return }
+            self.packingCounts[tripID] = PackingCount(packed: rows.filter { $0.checked == true }.count,
+                                                      total: rows.count)
+            self.packingLoadedAt[tripID] = Date()
+        }
+        packingFlights[tripID] = task
+        await task.value
+        if packingGeneration[tripID] == generation { packingFlights[tripID] = nil }
+    }
+
+    /// The plan page has this plan's rows on screen: take its count, and let no older read undo it.
+    func notePacking(_ count: PackingCount, for tripID: UUID) {
+        packingGeneration[tripID] = (packingGeneration[tripID] ?? 0) + 1
+        packingFlights[tripID] = nil
+        packingCounts[tripID] = count
+        packingLoadedAt[tripID] = Date()
+    }
+
     /// Sign-out or a different account (horizon#2).
     func resetForAccountChange() {
         inFlight?.cancel()
@@ -84,6 +135,11 @@ final class DashboardStore {
         hasLoadedTodos = false
         todosFailed = false
         todoScope = []
+        packingFlights.values.forEach { $0.cancel() }
+        packingFlights = [:]
+        packingCounts = [:]
+        packingLoadedAt = [:]
+        packingGeneration = [:]
         scopeChangedSinceLoad = false
         locallyDone = []
         confirmedAt = [:]

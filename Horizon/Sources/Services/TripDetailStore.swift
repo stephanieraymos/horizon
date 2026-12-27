@@ -35,6 +35,10 @@ final class TripDetailStore {
     /// The newest load read the core rows (reservations and itinerary) and published them. False
     /// while one runs, after one that failed or was beaten by a write. `loadFresh` reads it.
     private(set) var lastLoadReadCore = false
+    /// The other collections a load has published at least once. Until then their empty array is
+    /// unknown, not "none" (the Overview shows no count for it).
+    enum Part: Hashable { case packing, documents, todos, tripPlaces, links, expenses }
+    private(set) var loadedParts: Set<Part> = []
     var errorMessage: String?
     /// Non-blocking note shown on the packing list when new items could not get
     /// their Orbit task because the family Packing list is missing or ambiguous.
@@ -256,16 +260,17 @@ final class TripDetailStore {
     private func apply(_ s: LoadSnapshot) {
         if let v = s.reservations { reservations = v }
         if let v = s.itinerary { itinerary = v }
-        if let v = s.packing { packing = v }
-        if let v = s.documents { documents = v }
-        if let v = s.todos { todos = v }
-        if let v = s.tripPlaces { tripPlaces = v }
-        if let v = s.links { links = v }
+        if let v = s.packing { packing = v; loadedParts.insert(.packing) }
+        if let v = s.documents { documents = v; loadedParts.insert(.documents) }
+        if let v = s.todos { todos = v; loadedParts.insert(.todos) }
+        if let v = s.tripPlaces { tripPlaces = v; loadedParts.insert(.tripPlaces) }
+        if let v = s.links { links = v; loadedParts.insert(.links) }
         // Expenses and their splits publish together, or a split would point at
         // an expense that is not shown.
         if let v = s.expenses {
             expenses = v.items
             splits = v.splits
+            loadedParts.insert(.expenses)
             // Links only alongside expenses (a link whose expense is not shown would
             // read as bank-only and double count); a failed link fetch keeps the last.
             if let marks = s.bankMarks {
@@ -682,6 +687,11 @@ final class TripDetailStore {
         }
 
         var days = itinerary
+        // The rows being replaced may hold keys another app wrote: carry them to the new ones.
+        let replaced = days.sorted { $0.dayDate < $1.dayDate }
+            .flatMap(\.activities).filter { $0.reservationID == r.id }
+        let carried = ItineraryEdit.carryingExtra(from: replaced, to: desired.map(\.activity))
+        for i in desired.indices { desired[i].activity = carried[i] }
         let hadReservation = Set(days.filter { $0.activities.contains { $0.reservationID == r.id } }.map(\.id))
         for i in days.indices { days[i].activities.removeAll { $0.reservationID == r.id } }
 

@@ -57,14 +57,16 @@ struct ItineraryDayTimeline: View {
     /// Dates this day's rows can move to (the trip's days), already without this day.
     let moveTargets: [ItineraryMoveTarget]
     let actions: ItineraryRowActions
+    /// From the trip's cached forecast; nil = unknown, so no chip.
+    var weather: DailyWeather?
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .caption) private var timeWidth: CGFloat = 62
 
     init(plan: ItineraryDayPlan, dayNumber: Int?, isToday: Bool,
-         moveTargets: [ItineraryMoveTarget], actions: ItineraryRowActions) {
+         moveTargets: [ItineraryMoveTarget], actions: ItineraryRowActions, weather: DailyWeather? = nil) {
         self.plan = plan; self.dayNumber = dayNumber; self.isToday = isToday
-        self.moveTargets = moveTargets; self.actions = actions
+        self.moveTargets = moveTargets; self.actions = actions; self.weather = weather
     }
 
     var body: some View {
@@ -90,13 +92,14 @@ struct ItineraryDayTimeline: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8) {
             if let dayNumber { KindChip(.itinerary, "Day \(dayNumber)") }
             Text(plan.date.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                 .font(.subheadline.weight(.semibold))
             if isToday { KindChip(.booking, "Today") }
-            Spacer(minLength: 0)
+            if let weather { DayWeatherChip(day: weather) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -289,7 +292,8 @@ struct ItinerarySection: View {
                         moveTargets: ItineraryDisplay.moveTargets(tripStart: trip.departDate, tripEnd: trip.returnDate,
                                                                   existing: existing, excluding: plan.date)
                             .map { ItineraryMoveTarget(date: $0, label: targetLabel($0)) },
-                        actions: actions)
+                        actions: actions,
+                        weather: DayWeather.day(for: plan.date, cache: trip.weatherCache, now: Date()))
                 }
             }
         }
@@ -440,16 +444,12 @@ struct ItineraryActivityEditView: View {
 
     private func save() async {
         let cents = Double(costText.replacingOccurrences(of: ",", with: "")).map { Int(($0 * 100).rounded()) }
-        var updated = ItineraryActivity(
-            id: activity?.id ?? newID,
-            time: hasTime ? ItineraryTime.format(time) : nil,
-            title: title.trimmingCharacters(in: .whitespaces),
-            locationName: location.nilIfBlank,
-            mapsURL: activity?.mapsURL,
-            notes: notes.nilIfBlank,
-            done: activity?.done,
-            reservationID: activity?.reservationID,
-            sort: activity?.sort)
+        // Edit the row as opened, so every key the form doesn't show (unknown ones too) survives.
+        var updated = activity ?? ItineraryActivity(id: newID, title: "")
+        updated.time = hasTime ? ItineraryTime.format(time) : nil
+        updated.title = title.trimmingCharacters(in: .whitespaces)
+        updated.locationName = location.nilIfBlank
+        updated.notes = notes.nilIfBlank
         updated.costCents = cents
         guard await store.upsertActivity(updated, onDate: date, fromDayID: fromDayID) else { return }
         await store.syncActivityExpense(updated, onDate: date, payer: family.currentMember?.id)

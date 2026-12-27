@@ -27,6 +27,10 @@ final class TravelerProfilesStore {
     }
 
     private func performLoad() async {
+        #if DEBUG
+        // Signed out, a load returns no rows and would wipe the sample documents.
+        guard !DemoMode.isActive else { return }
+        #endif
         let epoch = LoadEpoch.current
         do {
             let rows: [TravelerProfile] = try await supabase.from("fam_traveler_profiles")
@@ -45,6 +49,10 @@ final class TravelerProfilesStore {
         flight.cancel(); freshness.reset()
         profiles = []; error = nil
     }
+
+    #if DEBUG
+    func replaceForDemo(_ rows: [TravelerProfile]) { profiles = rows }
+    #endif
 
     func profile(for memberID: UUID) -> TravelerProfile? {
         profiles.first { $0.memberID == memberID }

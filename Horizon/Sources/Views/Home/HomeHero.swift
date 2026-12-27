@@ -11,6 +11,7 @@ struct HomeHero: View {
 
     @Environment(TripsStore.self) private var trips
     @Environment(FamilyStore.self) private var family
+    @Environment(DashboardStore.self) private var dashboard
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var wording: CountdownWording.Result { trip.countdownWording }
@@ -32,6 +33,7 @@ struct HomeHero: View {
                     }
                     bigCount
                     facts
+                    if let packingText { fact("bag", packingText) }
                     if let names = trip.travelers, !names.isEmpty { going(names) }
                     HomeHeroWeather(trip: trip, destinationName: destination)
                 }
@@ -46,6 +48,15 @@ struct HomeHero: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Opens the plan")
+        .task(id: trip.id) {
+            if trip.kind.isTravel { await dashboard.loadPacking(tripID: trip.id) }
+        }
+    }
+
+    /// Nil (nothing drawn) until the count is known, and when there is nothing to pack.
+    private var packingText: String? {
+        guard trip.kind.isTravel else { return nil }
+        return dashboard.packingCounts[trip.id]?.heroText
     }
 
     /// Chip, status and chevron on one row; stacked at accessibility sizes so nothing squeezes.
@@ -152,6 +163,7 @@ struct HomeHero: View {
         }
         if let when = dateRange { parts.append(when) }
         if let length = trip.lengthLabel { parts.append(length) }
+        if let packingText { parts.append(packingText) }
         if let time = TimeOfDay.label(trip.startTime) { parts.append("starts \(time)") }
         if let n = trip.travelers?.count, n > 0 { parts.append("\(n) going") }
         return parts.joined(separator: ", ")

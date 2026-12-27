@@ -127,6 +127,7 @@ struct RootView: View {
             if DemoMode.isActive {
                 DemoMode.seed(family: family, trips: trips, events: events, tripMode: tripMode, tripSetup: tripSetup)
                 DemoMode.seedDates(dates, family: family)
+                DemoMode.seedTravelers(travelerProfiles, family: family)
                 DemoMode.applyState(trips: trips, events: events, dates: dates)
                 DemoMode.seedDashboard(dashboard, trips: trips)
                 DemoMode.applyRoute(trips: trips, continuity: continuity)

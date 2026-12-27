@@ -20,13 +20,51 @@ struct TripHeader: View {
     let onShowPeople: () -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    @ScaledMetric(relativeTo: .body) private var shortCoverHeight: CGFloat = 104
     @ScaledMetric(relativeTo: .body) private var coverHeight: CGFloat = 170
     @ScaledMetric(relativeTo: .body) private var compactCoverHeight: CGFloat = 110
 
     private var hasCover: Bool { trip.coverPhotoURL?.nilIfBlank != nil }
     private var isOneDay: Bool { TripHeaderRules.isOneDay(depart: trip.departDate, return: trip.returnDate) }
 
+    /// PREVIEW ONLY (`-HorizonShortHeader`, Debug, compact width): a shorter header so the tabs
+    /// and the first card are on the first screen. Release builds are never short.
+    private var isShort: Bool {
+        #if DEBUG
+        DemoMode.shortHeader && hSizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
+        if isShort { shortHeader } else { fullHeader }
+    }
+
+    private var shortHeader: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            if hasCover { cover }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(trip.name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
+                if trip.isSomeday {
+                    Button("Add dates", action: onAddDates).buttonStyle(HorizonPrimaryButtonStyle())
+                } else {
+                    Text("\(trip.countdownText) · \(TripFormat.dateRange(trip.departDate, trip.returnDate))")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                avatars
+                if !hasCover { addCoverButton }
+            }
+            .padding(.horizontal, Theme.Spacing.m)
+            .padding(.vertical, Theme.Spacing.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .horizonCard()
+        }
+    }
+
+    private var fullHeader: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             if hasCover { cover }
             VStack(alignment: .leading, spacing: Theme.Spacing.s) {
@@ -48,7 +86,7 @@ struct TripHeader: View {
                              focus: UnitPoint(x: trip.coverFocusX, y: trip.coverFocusY)) {
             Color.secondary.opacity(0.12)
         }
-        .frame(height: isOneDay ? compactCoverHeight : coverHeight)
+        .frame(height: isShort ? shortCoverHeight : isOneDay ? compactCoverHeight : coverHeight)
         .frame(maxWidth: .infinity)
         // Adjust Cover previews at exactly this shape (see CoverCropView).
         .onGeometryChange(for: CGFloat.self) { $0.size.width / max($0.size.height, 1) } action: {

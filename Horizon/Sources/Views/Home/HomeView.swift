@@ -192,6 +192,9 @@ struct HomeView: View {
         await tripMode.load(joining: false)
         syncDoNextScope()
         await dashboard.load()
+        if let hero = agendaModel.hero, hero.kind.isTravel {
+            await dashboard.loadPacking(tripID: hero.id, force: true)
+        }
     }
 
     /// Tells the dashboard which plans' to-dos to read (the upcoming ones).

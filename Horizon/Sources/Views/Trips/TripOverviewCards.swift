@@ -144,8 +144,20 @@ struct PassportNotice: Identifiable, Equatable {
 /// on colour. Has no card of its own; the caller puts it in one.
 struct PassportCheckRow: View {
     let notices: [PassportNotice]
+    /// Opens Travelers and Documents, where the passport dates live.
+    var open: (() -> Void)?
 
     var body: some View {
+        if let open {
+            Button(action: open) { content }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens Travelers and Documents")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label("Passport check", systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.bold())
@@ -157,6 +169,13 @@ struct PassportCheckRow: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+            }
+            if open != nil {
+                Label("Travelers and Documents", systemImage: "person.text.rectangle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(DataKind.todo.color)
+                    .frame(minHeight: 32, alignment: .leading)
             }
         }
         .padding(Theme.Spacing.s)
@@ -171,13 +190,14 @@ struct PassportCheckRow: View {
 struct OverviewTravellersCard: View {
     let names: [String]
     let notices: [PassportNotice]
+    var openDocuments: (() -> Void)?
     @Environment(FamilyStore.self) private var family
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             SectionHeader(kind: .people, title: "Who's going",
                           meta: names.isEmpty ? nil : "\(names.count) \(names.count == 1 ? "traveller" : "travellers")")
-            if !notices.isEmpty { PassportCheckRow(notices: notices) }
+            if !notices.isEmpty { PassportCheckRow(notices: notices, open: openDocuments) }
             if !names.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {

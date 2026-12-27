@@ -207,4 +207,29 @@ final class ItineraryDisplayTests: XCTestCase {
         XCTAssertEqual(back.reservationID, res); XCTAssertEqual(back.sort, 2); XCTAssertEqual(back.costCents, 500)
         XCTAssertEqual(back.locationName, "L"); XCTAssertEqual(back.mapsURL, "https://m"); XCTAssertEqual(back.id, a.id)
     }
+
+    // MARK: ticking in place
+
+    func testSettingDoneChangesOnlyThatActivityInPlace() {
+        let a = act("Hike", "9:00 AM", sort: 0), b = act("Lunch", "12:00 PM", sort: 1)
+        let row = ItineraryDay(tripID: trip, dayDate: day(1), activities: [a, b])
+        let dup = ItineraryDay(tripID: trip, dayDate: day(1), activities: [act("Other")])
+        let result = ItineraryEdit.settingDone(in: [row, dup], activityID: a.id, done: true)
+        XCTAssertEqual(result?.affected, [row.id])
+        XCTAssertEqual(result?.days[0].activities.map(\.title), ["Hike", "Lunch"])   // position kept
+        XCTAssertEqual(result?.days[0].activities[0].done, true)
+        XCTAssertEqual(result?.days[0].activities[0].sort, 0)
+        XCTAssertEqual(result?.days[1], dup)                                          // duplicate row untouched
+    }
+
+    func testSettingDoneNilFlipsAndNoOpsWhenAlreadyThere() {
+        var a = act("Hike")
+        let row = ItineraryDay(tripID: trip, dayDate: day(1), activities: [a])
+        XCTAssertEqual(ItineraryEdit.settingDone(in: [row], activityID: a.id, done: nil)?.days[0].activities[0].done, true)
+        a.done = true
+        let ticked = ItineraryDay(id: row.id, tripID: trip, dayDate: day(1), activities: [a])
+        XCTAssertNil(ItineraryEdit.settingDone(in: [ticked], activityID: a.id, done: true))
+        XCTAssertEqual(ItineraryEdit.settingDone(in: [ticked], activityID: a.id, done: nil)?.days[0].activities[0].done, false)
+        XCTAssertNil(ItineraryEdit.settingDone(in: [row], activityID: UUID(), done: true))
+    }
 }

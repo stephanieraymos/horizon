@@ -409,8 +409,10 @@ struct PackingListView: View {
     private func packingRow(_ item: PackingItem) -> some View {
         PackingRow(item: item, icon: trips.icon(forCategory: item.category),
                    subtitle: activeSub == nil ? subtitle(for: item) : nil,
+                   tapsViaCaller: true,
                    onToggle: { Task { await store.togglePacking(item) } },
                    onTap: { editingItem = item })
+        .onTapGesture { editingItem = item }
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
             Task { await moveItems(ids, ontoItemLike: item) }
@@ -530,12 +532,15 @@ struct PackingListView: View {
     }
 }
 
-/// One packing row, shared by the tab and the full list: the checkbox is its own Button, the name
-/// is ONE plain Button (tap = edit), so the row carries no tap gesture beside its menu.
+/// One packing row, shared by the tab and the full list: the checkbox is its own Button. By default
+/// the name is ONE plain Button (tap = edit). Where the row is also `.draggable` (the full list),
+/// pass `tapsViaCaller: true`: a full-row Button swallows the long-press a drag needs (the
+/// PurchaseRow fix, ebff25a), so the row body is plain and the caller adds `.onTapGesture`.
 struct PackingRow: View {
     let item: PackingItem
     let icon: String
     var subtitle: String? = nil
+    var tapsViaCaller = false
     let onToggle: () -> Void
     let onTap: () -> Void
 
@@ -543,25 +548,32 @@ struct PackingRow: View {
         HStack(spacing: Theme.Spacing.xs) {
             KindCheckbox(kind: .packing, isOn: item.checked, label: item.item,
                          onValue: "Packed", offValue: "Not packed", action: onToggle)
-            Button(action: onTap) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.item)
-                            .strikethrough(item.checked)
-                            .foregroundStyle(item.checked ? .secondary : FamilyPalette.ink)
-                        if let subtitle = subtitle?.nilIfBlank {
-                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: icon).foregroundStyle(.secondary).font(.caption)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+            if tapsViaCaller {
+                label
+            } else {
+                Button(action: onTap) { label }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
+    }
+
+    private var label: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.item)
+                    .strikethrough(item.checked)
+                    .foregroundStyle(item.checked ? .secondary : FamilyPalette.ink)
+                if let subtitle = subtitle?.nilIfBlank {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: icon).foregroundStyle(.secondary).font(.caption)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(tapsViaCaller ? .isButton : [])
     }
 }
 

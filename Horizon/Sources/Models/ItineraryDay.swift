@@ -108,3 +108,21 @@ struct ItineraryDay: Codable, Identifiable, Hashable {
         try c.encode(activities, forKey: .activities)
     }
 }
+
+/// Pure edits to the stored day rows, kept out of the store so they can be tested.
+enum ItineraryEdit {
+    /// `days` with one activity's `done` changed in place (position and every other key kept),
+    /// and the ids of the rows that changed (`done: nil` flips it). nil when the activity is in no row or is already
+    /// in that state. Duplicate rows elsewhere are not touched.
+    static func settingDone(in days: [ItineraryDay], activityID: UUID, done: Bool?) -> (days: [ItineraryDay], affected: Set<UUID>)? {
+        var days = days
+        for i in days.indices {
+            guard let j = days[i].activities.firstIndex(where: { $0.id == activityID }) else { continue }
+            let target = done ?? !(days[i].activities[j].done ?? false)   // nil = flip
+            if (days[i].activities[j].done ?? false) == target { return nil }
+            days[i].activities[j].done = target
+            return (days, [days[i].id])
+        }
+        return nil
+    }
+}

@@ -21,7 +21,8 @@ struct KindChip: View {
         .foregroundStyle(kind.color)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
-        .background(Theme.Colors.card, in: Capsule())
+        // The tint sits IN FRONT of the opaque card capsule (a later `.background` is drawn behind).
         .background(kind.tint, in: Capsule())
+        .background(Theme.Colors.card, in: Capsule())
     }
 }

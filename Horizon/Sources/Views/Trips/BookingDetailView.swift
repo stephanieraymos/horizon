@@ -11,6 +11,8 @@ struct BookingDetailView: View {
     /// Confirmation screenshots attached to this booking (image documents with its id).
     var screenshots: [TripDocument] = []
     var onEdit: () -> Void
+    /// True while the host readies the editor (Home loads the plan first): Edit shows a spinner.
+    var isPreparingEdit = false
     /// Runs the delete; this sheet closes after it returns.
     var onDelete: () async -> Void
     /// "Open trip", only where the sheet is shown outside the trip (Home).
@@ -47,7 +49,11 @@ struct BookingDetailView: View {
                     Button("Done", systemImage: "checkmark") { dismiss() }.horizonToolbarLabel()
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Edit", systemImage: "pencil") { edit() }.horizonToolbarLabel()
+                    if isPreparingEdit {
+                        ProgressView()
+                    } else {
+                        Button("Edit", systemImage: "pencil") { edit() }.horizonToolbarLabel()
+                    }
                 }
             }
         }

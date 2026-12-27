@@ -25,6 +25,12 @@ final class DashboardStore {
     /// Ticked here and not yet seen as done by a fetch, so a fetch that started before the write
     /// cannot bring the row back.
     @ObservationIgnored private var locallyDone: Set<UUID> = []
+    /// For a tick whose write succeeded: the fetch number in flight at that moment. Only a fetch
+    /// that STARTED after it is believed over the tick (so a to-do reopened in the plan returns).
+    @ObservationIgnored private var confirmedAt: [UUID: Int] = [:]
+    @ObservationIgnored private var fetchSeq = 0
+    /// Bumped by every load; only the newest publishes.
+    @ObservationIgnored private var loadGeneration = 0
 
     /// A load has succeeded for this account. Unknown (false, no error) is "loading", never "empty".
     private(set) var hasLoaded = false
@@ -58,8 +64,15 @@ final class DashboardStore {
             openTodos.removeAll { $0.id == todo.id }
         } else {
             locallyDone.remove(todo.id)
+            confirmedAt[todo.id] = nil
             if !openTodos.contains(where: { $0.id == todo.id }) { openTodos.append(todo) }
         }
+    }
+
+    /// The tick's write succeeded: a fetch that starts from now on may be believed.
+    func noteTodoWritten(_ todo: TripTodo) {
+        guard locallyDone.contains(todo.id) else { return }
+        confirmedAt[todo.id] = fetchSeq
     }
 
     /// Sign-out or a different account (horizon#2).
@@ -73,23 +86,30 @@ final class DashboardStore {
         todoScope = []
         scopeChangedSinceLoad = false
         locallyDone = []
+        confirmedAt = [:]
         loadedAt = nil
         hasLoaded = false
         loadError = nil
     }
 
-    func load() async {
+    /// `joining: false` after a write (a booking edited or deleted): a flight that began before the
+    /// write may have read the old rows, so a fresh one replaces it and the older cannot publish.
+    func load(joining: Bool = true) async {
         #if DEBUG
         guard !DemoMode.isActive else { return }
         #endif
-        if let inFlight { await inFlight.value; return }
-        let task = Task { await self.fetch() }
+        if joining, let inFlight { await inFlight.value; return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        let task = Task { await self.fetch(generation: generation) }
         inFlight = task
         await task.value
-        inFlight = nil
+        if generation == loadGeneration { inFlight = nil }
     }
 
-    private func fetch() async {
+    private func fetch(generation: Int) async {
+        fetchSeq += 1
+        let seq = fetchSeq
         #if DEBUG
         PerfProbe.hit("load.dashboard")
         #endif
@@ -108,15 +128,16 @@ final class DashboardStore {
                 .execute()
                 .value
             let todos = await todoFetch
-            guard LoadFlight.isCurrent(epoch) else { return }
+            guard LoadFlight.isCurrent(epoch), generation == loadGeneration else { return }
             upcomingReservations = rows
-            publish(todos: todos)
+            publish(todos: todos, fetchSeq: seq)
             loadedAt = Date()
             hasLoaded = true
             loadError = nil
         } catch {
             _ = await todoFetch
-            guard LoadFlight.isCurrent(epoch), !ActionErrors.isCancellation(error) else { return }
+            guard LoadFlight.isCurrent(epoch), generation == loadGeneration,
+                  !ActionErrors.isCancellation(error) else { return }
             // Never publish on failure: the rows already shown stay.
             loadError = error.localizedDescription
         }
@@ -140,10 +161,16 @@ final class DashboardStore {
     }
 
     /// A failed to-do fetch keeps the rows shown; it never blanks them.
-    private func publish(todos: [TripTodo]?) {
+    private func publish(todos: [TripTodo]?, fetchSeq seq: Int) {
         guard let todos else { todosFailed = true; return }
+        // A confirmed tick is believed over a fetch that started after its write landed: that fetch
+        // returning the to-do means it was reopened since, so it shows again.
+        for id in Array(locallyDone) {
+            if let c = confirmedAt[id], seq > c { locallyDone.remove(id); confirmedAt[id] = nil }
+        }
         openTodos = todos.filter { !locallyDone.contains($0.id) }
         locallyDone.formIntersection(todos.map(\.id))
+        confirmedAt = confirmedAt.filter { locallyDone.contains($0.key) }
         hasLoadedTodos = true
         todosFailed = false
     }

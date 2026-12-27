@@ -37,7 +37,10 @@ struct FlowLayout: Layout {
         var rowWidth: CGFloat = 0
 
         for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
+            var size = view.sizeThatFits(.unspecified)
+            // An item wider than the row (a button at accessibility sizes) wraps inside it
+            // instead of running past the edge.
+            if size.width > maxWidth { size = view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil)) }
             if rowWidth + size.width > maxWidth && !rows[rows.count - 1].isEmpty {
                 rows.append([])
                 rowWidth = 0

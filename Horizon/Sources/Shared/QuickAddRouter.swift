@@ -148,12 +148,20 @@ enum QuickAddRouter {
         bookingWords.contains { lower.contains($0) }
     }
 
-    /// "$12.50" or "$ 12" anywhere in the text. Returns the amount and the text without it.
+    /// "$12.50", "$ 12" or "$1,250.50" anywhere in the text. Returns the amount and the text without it.
+    /// A comma followed by exactly three digits is a thousands separator ("$1,250" is 1250); a comma
+    /// followed by one or two is a decimal one ("$12,5" is 12.5).
     static func amountAndTitle(_ text: String) -> (Double?, String) {
-        guard let range = text.range(of: #"\$\s?\d+(?:[.,]\d{1,2})?"#, options: .regularExpression) else {
+        let pattern = #"\$\s?(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:[.,]\d{1,2})?)"#
+        guard let range = text.range(of: pattern, options: .regularExpression) else {
             return (nil, text)
         }
-        let digits = text[range].dropFirst().filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
+        var digits = String(text[range].dropFirst().filter { !$0.isWhitespace })
+        if digits.range(of: #"^\d{1,3}(,\d{3})+(\.\d{1,2})?$"#, options: .regularExpression) != nil {
+            digits = digits.replacingOccurrences(of: ",", with: "")
+        } else {
+            digits = digits.replacingOccurrences(of: ",", with: ".")
+        }
         var rest = text
         rest.removeSubrange(range)
         let cleaned = rest.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")

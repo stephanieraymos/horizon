@@ -26,52 +26,90 @@ final class HomeTripStores {
 }
 
 /// The root sheet for a booking opened from Home: the shared `BookingDetailView`, over the plan's
-/// own store, which loads when the sheet opens (its screenshots, and the rows Edit and Delete need).
+/// own store. Edit and Delete write rows built from the store's copy of the plan, so both start
+/// from a fresh load and refuse (reporting why) when it fails; what the sheet shows, and what the
+/// editor opens with, is the store's row, not the dashboard's cached one.
 struct HomeBookingSheet: View {
     let context: HomeBookingContext
     let store: TripDetailStore
-    let onEdit: () -> Void
+    /// Hands the FRESH reservation to the host, which opens the editor from this sheet's dismissal.
+    let onEdit: (Reservation) -> Void
     let onDeleted: () -> Void
     let onOpenTrip: () -> Void
 
+    @State private var preparingEdit = false
+
+    private var current: Reservation {
+        store.reservations.first { $0.id == context.reservation.id } ?? context.reservation
+    }
+
     var body: some View {
         BookingDetailView(
-            reservation: context.reservation, tripName: context.trip.name,
+            reservation: current, tripName: context.trip.name,
             screenshots: store.documents.filter { $0.reservationID == context.reservation.id && $0.isImage },
-            onEdit: onEdit,
+            onEdit: { Task { await prepareEdit() } },
+            isPreparingEdit: preparingEdit,
             onDelete: {
                 // Delete also clears the booking's itinerary entries, which needs the plan's rows.
-                if !store.hasLoaded { await store.load() }
-                guard store.hasLoaded else {
-                    ActionErrors.shared.report("Couldn't delete the booking. The plan hadn't finished loading. Try again.")
+                guard await store.loadFresh() else {
+                    ActionErrors.shared.report("Couldn't delete the booking. The plan didn't load. Try again.")
                     return
                 }
-                await store.deleteReservation(context.reservation)
+                await store.deleteReservation(current)
                 onDeleted()
             },
             onOpenTrip: onOpenTrip)
-        .task { if !store.hasLoaded { await store.load() } }
+        .task { await store.load() }
+    }
+
+    private func prepareEdit() async {
+        guard !preparingEdit else { return }
+        preparingEdit = true
+        defer { preparingEdit = false }
+        guard await store.loadFresh() else {
+            ActionErrors.shared.report("Couldn't open the booking to edit. The plan didn't load. Try again.")
+            return
+        }
+        guard let fresh = store.reservations.first(where: { $0.id == context.reservation.id }) else {
+            ActionErrors.shared.report("This booking is no longer on the plan.")
+            return
+        }
+        onEdit(fresh)
     }
 }
 
 // MARK: - Do next
 
 /// "Do next": the open to-dos across her upcoming plans, soonest due first, tickable here.
-/// Each row is ONE Button (tick); the plan is reached from the "Open plan" context action.
+/// Each row is two Buttons: the circle ticks the to-do, the text opens its plan. A tick offers
+/// Undo for a few seconds (`undoable`).
 struct HomeDoNextCard: View {
     let doNext: HomeDoNext
     let ticking: Set<UUID>
+    let undoable: HomeDoNextItem?
     let tick: (HomeDoNextItem) -> Void
+    let undo: () -> Void
     let openPlan: (UUID) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             SectionHeader(kind: .itinerary, title: "Do next",
-                          meta: doNext.totalOpen > 0 ? "\(doNext.totalOpen)" : nil)
+                          count: doNext.totalOpen > 0 ? "\(doNext.totalOpen)" : nil)
             VStack(spacing: 0) {
                 ForEach(doNext.items) { item in
                     row(item)
                     if item.id != doNext.items.last?.id { Divider() }
+                }
+                if let undoable {
+                    if !doNext.items.isEmpty { Divider() }
+                    HStack(spacing: Theme.Spacing.s) {
+                        Text("Done: \(undoable.todo.title)").font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer(minLength: Theme.Spacing.s)
+                        Button("Undo", action: undo)
+                            .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
                 }
                 if doNext.moreCount > 0 {
                     Divider()
@@ -89,10 +127,17 @@ struct HomeDoNextCard: View {
     }
 
     private func row(_ item: HomeDoNextItem) -> some View {
-        Button { tick(item) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s + 4) {
+        HStack(alignment: .top, spacing: Theme.Spacing.s) {
+            Button { tick(item) } label: {
                 Image(systemName: ticking.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(Theme.Colors.brand).accessibilityHidden(true)
+                    .font(.title3).foregroundStyle(Theme.Colors.brand)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(ticking.contains(item.id))
+            .accessibilityLabel("Mark \(item.todo.title) done")
+            Button { openPlan(item.tripID) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.todo.title).font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
                         .multilineTextAlignment(.leading)
@@ -100,21 +145,18 @@ struct HomeDoNextCard: View {
                         .foregroundStyle(item.isOverdue ? Color.red : Color.secondary)
                         .multilineTextAlignment(.leading)
                 }
-                Spacer(minLength: 0)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 6)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button { tick(item) } label: { Label("Mark done", systemImage: "checkmark.circle") }
+                Button { openPlan(item.tripID) } label: { Label("Open plan", systemImage: "airplane") }
+            }
+            .accessibilityLabel("\(item.todo.title), \(subtitle(item))")
+            .accessibilityHint("Opens the plan")
         }
-        .buttonStyle(.plain)
-        .disabled(ticking.contains(item.id))
-        .contextMenu {
-            Button { tick(item) } label: { Label("Mark done", systemImage: "checkmark.circle") }
-            Button { openPlan(item.tripID) } label: { Label("Open plan", systemImage: "airplane") }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.todo.title), \(subtitle(item))")
-        .accessibilityHint("Marks this to-do done")
     }
 
     private func subtitle(_ item: HomeDoNextItem) -> String {

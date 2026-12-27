@@ -25,6 +25,7 @@ struct ReservationEditView: View {
     @State private var searchingLocation = false
     @State private var screenshotItems: [PhotosPickerItem] = []
     @State private var uploadingShots = false
+    @State private var deletingScreenshot: TripDocument?
 
     /// Screenshots attached to this reservation.
     private var screenshots: [TripDocument] {
@@ -137,7 +138,7 @@ struct ReservationEditView: View {
                                     .frame(width: 84, height: 84)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .contextMenu {
-                                        Button("Delete", role: .destructive) { Task { await detail.deleteDocument(doc) } }
+                                        Button("Delete", role: .destructive) { deletingScreenshot = doc }
                                     }
                                 }
                             }
@@ -152,6 +153,11 @@ struct ReservationEditView: View {
                 } footer: {
                     Text("Attach photos of your booking confirmation.")
                 }
+            }
+            .confirmDelete(item: $deletingScreenshot,
+                           title: { _ in "Delete this screenshot?" },
+                           message: { _ in "This can't be undone." }) { doc in
+                Task { await detail.deleteDocument(doc) }
             }
             .navigationTitle(draft.title.isEmpty ? "New \(draft.type.label)" : "Edit")
             .onAppear {

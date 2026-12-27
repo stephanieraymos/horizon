@@ -32,6 +32,9 @@ final class TripDetailStore {
     /// The first load(s) could not read the core rows and nothing has ever published. Cleared by
     /// the next load; a later failure after a good load keeps the rows and never sets this.
     private(set) var loadFailed = false
+    /// The newest load read the core rows (reservations and itinerary) and published them. False
+    /// while one runs, after one that failed or was beaten by a write. `loadFresh` reads it.
+    private(set) var lastLoadReadCore = false
     var errorMessage: String?
     /// Non-blocking note shown on the packing list when new items could not get
     /// their Orbit task because the family Packing list is missing or ambiguous.
@@ -84,6 +87,28 @@ final class TripDetailStore {
     /// Internal (not private) so tests can land a write mid-flight.
     func noteWrite() { writeCount += 1 }
 
+    /// Itinerary writes build a whole day row from `itinerary`, so two running at once (two quick
+    /// ticks, a tick and a Home booking save) would each start from the same stale copy and the
+    /// second would undo the first. They run one at a time, in order.
+    @ObservationIgnored private var itineraryLocked = false
+    @ObservationIgnored private var itineraryWaiters: [CheckedContinuation<Void, Never>] = []
+    private func withItineraryLock<T>(_ body: () async -> T) async -> T {
+        if itineraryLocked {
+            await withCheckedContinuation { itineraryWaiters.append($0) }
+        } else {
+            itineraryLocked = true
+        }
+        let result = await body()
+        if itineraryWaiters.isEmpty { itineraryLocked = false } else { itineraryWaiters.removeFirst().resume() }
+        return result
+    }
+
+    /// The itinerary as the server has it right now, or nil when it cannot be read.
+    private func freshItinerary() async -> [ItineraryDay]? {
+        if let fetchSnapshot { return await fetchSnapshot(self).itinerary }
+        return await fetchItinerary()
+    }
+
     /// A flight refetches at most this many times in all when writes keep landing
     /// while it is on the wire.
     static let maxFetchesPerFlight = 3
@@ -126,6 +151,7 @@ final class TripDetailStore {
         let task = Task { [weak self] in
             guard let self else { return }
             isLoading = true
+            lastLoadReadCore = false
             if !hasLoaded { loadFailed = false }
             var published = false
             // A local write that lands while a fetch is on the wire means its rows
@@ -143,6 +169,7 @@ final class TripDetailStore {
                     apply(snapshot)
                     if snapshot.reservations != nil, snapshot.itinerary != nil {
                         hasLoaded = true
+                        lastLoadReadCore = true
                         loadFailed = false
                     } else if !hasLoaded {
                         loadFailed = true
@@ -164,6 +191,13 @@ final class TripDetailStore {
         }
         loadTask = task
         await task.value
+    }
+
+    /// A fresh read of the plan for a caller about to write from it (Home's booking edit and
+    /// delete): a new flight, never a join, and true only when it read the core rows.
+    func loadFresh() async -> Bool {
+        await load(joining: false)
+        return lastLoadReadCore
     }
 
     private func scheduleFollowUp() {
@@ -575,6 +609,18 @@ final class TripDetailStore {
     /// reservation id, so editing a reservation updates (not duplicates) them,
     /// and clearing its dates removes them. Days emptied by removal are deleted.
     func syncReservationToItinerary(_ r: Reservation) async {
+        await withItineraryLock { await syncReservationToItineraryLocked(r) }
+    }
+
+    private func syncReservationToItineraryLocked(_ r: Reservation) async {
+        // Rebuilds whole day rows, so it starts from the server's rows, never from a copy that
+        // may predate an activity added on the trip page or another device.
+        guard let fresh = await freshItinerary() else {
+            failed("update the itinerary", URLError(.cannotLoadFromNetwork))
+            return
+        }
+        noteWrite()
+        itinerary = fresh
         let cal = Calendar.current
         var desired: [(date: Date, activity: ItineraryActivity)] = []
         if let start = r.startAt {
@@ -656,6 +702,10 @@ final class TripDetailStore {
     /// just before `target`, assigns explicit sort indices, and consolidates the
     /// date's activities into a single row.
     func reorderDay(date: Date, moving draggedIDs: [String], before target: UUID) async {
+        await withItineraryLock { await reorderDayLocked(date: date, moving: draggedIDs, before: target) }
+    }
+
+    private func reorderDayLocked(date: Date, moving draggedIDs: [String], before target: UUID) async {
         let cal = Calendar.current
         guard let group = itineraryTimeline.first(where: { cal.isDate($0.date, inSameDayAs: date) }) else { return }
         var ordered = group.entries.map(\.activity)
@@ -696,6 +746,20 @@ final class TripDetailStore {
     /// its old row (deleting that row if it's now empty).
     @discardableResult
     func upsertActivity(_ activity: ItineraryActivity, onDate date: Date, fromDayID: UUID?) async -> Bool {
+        await withItineraryLock { await upsertActivityLocked(activity, onDate: date) }
+    }
+
+    /// Sets (or, with nil, flips) one activity's `done` where it stands: same row, same position, every other key kept
+    /// (an in-place edit, unlike `upsertActivity`, which re-appends). Writes only that day row.
+    @discardableResult
+    func setActivityDone(id: UUID, done: Bool?) async -> Bool {
+        await withItineraryLock { () -> Bool in
+            guard let change = ItineraryEdit.settingDone(in: itinerary, activityID: id, done: done) else { return true }
+            return await persist(days: change.days, affected: change.affected)
+        }
+    }
+
+    private func upsertActivityLocked(_ activity: ItineraryActivity, onDate date: Date) async -> Bool {
         let cal = Calendar.current
         var days = itinerary
         var affected = Set<UUID>()
@@ -725,6 +789,10 @@ final class TripDetailStore {
 
     @discardableResult
     func deleteActivity(id: UUID, fromDayID: UUID) async -> Bool {
+        await withItineraryLock { await deleteActivityLocked(id: id, fromDayID: fromDayID) }
+    }
+
+    private func deleteActivityLocked(id: UUID, fromDayID: UUID) async -> Bool {
         guard let i = itinerary.firstIndex(where: { $0.id == fromDayID }) else { return true }
         // Remove any expense mirrored from this activity's cost. The activity is
         // removed either way (the itinerary is not expense-gated); if the expense
@@ -773,6 +841,10 @@ final class TripDetailStore {
             await load(joining: false)
             return false
         }
+        // Show the write at once, so the next itinerary write starts from it even if the reload
+        // below is slow or publishes nothing.
+        noteWrite()
+        itinerary = days.filter { !(affected.contains($0.id) && $0.activities.isEmpty) }
         await load(joining: false)
         return true
     }

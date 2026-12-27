@@ -131,6 +131,14 @@ struct ItineraryDayTimeline: View {
                 .contextMenu { menu(row, index: index) }
                 .accessibilityLabel(accessibilityText(row))
                 .accessibilityHint("Opens the editor")
+            // Visible entry point to the same actions the long-press menu has.
+            Menu { menu(row, index: index) } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("More actions")
         }
         .padding(.vertical, 6)
     }
@@ -142,14 +150,14 @@ struct ItineraryDayTimeline: View {
                 Image(systemName: row.isDone ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
                     .foregroundStyle(row.isDone ? DataKind.todo.color : Color.secondary)
-                    .frame(width: 36, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(row.isDone ? "Done" : "Not done")
             .accessibilityHint("Double-tap to change")
         } else {
-            Color.clear.frame(width: 36, height: 1)
+            Color.clear.frame(width: 44, height: 1)
         }
     }
 
@@ -303,10 +311,9 @@ struct ItinerarySection: View {
             edit: { row, date in
                 edit(ItineraryEditContext(activity: row.activity, fromDayID: row.entry.dayID, date: date))
             },
-            toggleDone: { row, date in
-                var a = row.activity
-                a.done = !(a.done ?? false)
-                Task { await store.upsertActivity(a, onDate: date, fromDayID: row.entry.dayID) }
+            toggleDone: { row, _ in
+                // Flipped in place inside the store's write queue, so two quick ticks both land.
+                Task { await store.setActivityDone(id: row.activity.id, done: nil) }
             },
             moveToDay: { row, target in
                 var a = row.activity
@@ -363,6 +370,7 @@ struct ItineraryActivityEditView: View {
     @State private var costText: String
     /// A new activity keeps one id for this editor, so a retry can't add it twice.
     @State private var newID = UUID()
+    @State private var confirmingDelete: ItineraryActivity?
 
     init(store: TripDetailStore, activity: ItineraryActivity?, fromDayID: UUID?, initialDate: Date,
          initialTitle: String? = nil) {
@@ -407,10 +415,15 @@ struct ItineraryActivityEditView: View {
                 }
                 if activity != nil, let dayID = fromDayID, let existing = activity {
                     Section {
-                        Button("Delete activity", role: .destructive) {
-                            Task { if await store.deleteActivity(id: existing.id, fromDayID: dayID) { dismiss() } }
-                        }
+                        Button("Delete activity", role: .destructive) { confirmingDelete = existing }
                     }
+                }
+            }
+            .confirmDelete(item: $confirmingDelete,
+                           title: { "Delete \"\($0.title)\"?" },
+                           message: { _ in "This can't be undone." }) { existing in
+                if let dayID = fromDayID {
+                    Task { if await store.deleteActivity(id: existing.id, fromDayID: dayID) { dismiss() } }
                 }
             }
             .navigationTitle(activity == nil ? "New Activity" : "Edit Activity")

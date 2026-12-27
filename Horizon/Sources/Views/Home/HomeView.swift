@@ -33,6 +33,9 @@ struct HomeView: View {
     /// One store per plan Home has touched (bookings' edit/delete, ticked to-dos).
     @State private var tripStores = HomeTripStores()
     @State private var ticking: Set<UUID> = []
+    /// The to-do just ticked, offered an Undo for 6 s.
+    @State private var undoable: HomeDoNextItem?
+    @State private var undoTask: Task<Void, Never>?
     /// A booking or to-do changed from Home: reload the dashboard when its sheet closes.
     @State private var dashboardDirty = false
     @State private var creatingDate = false
@@ -150,14 +153,15 @@ struct HomeView: View {
         .foldSafeSheet(item: $viewingBooking, aboveShell: true, onDismiss: openPendingBookingEdit) { ctx in
             HomeBookingSheet(
                 context: ctx, store: tripStores.store(for: ctx.trip.id, member: family.currentMember),
-                onEdit: {
-                    pendingBookingEdit = ctx
+                onEdit: { fresh in
+                    pendingBookingEdit = HomeBookingContext(reservation: fresh, trip: ctx.trip)
                     viewingBooking = nil
                 },
                 onDeleted: { dashboardDirty = true },
                 onOpenTrip: { openTrip.wrappedValue = ctx.trip })
         }
-        .foldSafeSheet(item: $editingBooking, aboveShell: true) { ctx in
+        // The dashboard reloads when the EDITOR closes (saved or not), not when the read sheet did.
+        .foldSafeSheet(item: $editingBooking, aboveShell: true, onDismiss: { dashboardDirty = true }) { ctx in
             ReservationEditView(reservation: ctx.reservation)
                 .environment(tripStores.store(for: ctx.trip.id, member: family.currentMember))
         }
@@ -179,7 +183,7 @@ struct HomeView: View {
         .onChange(of: continuity.editorDismissals) { _, _ in
             guard dashboardDirty else { return }
             dashboardDirty = false
-            Task { await dashboard.load() }
+            Task { await dashboard.load(joining: false) }
         }
     }
 
@@ -251,8 +255,8 @@ struct HomeView: View {
     @ViewBuilder
     private func doNextSection(_ model: HomeAgendaModel) -> some View {
         let doNext = HomeDoNext.build(todos: dashboard.openTodos, trips: trips.trips, todayOrd: model.todayOrdinal)
-        if !doNext.items.isEmpty {
-            HomeDoNextCard(doNext: doNext, ticking: ticking, tick: tick,
+        if !doNext.items.isEmpty || undoable != nil {
+            HomeDoNextCard(doNext: doNext, ticking: ticking, undoable: undoable, tick: tick, undo: undoTick,
                            openPlan: { id in
                                if let t = trips.trips.first(where: { $0.id == id }) { openTrip.wrappedValue = t }
                            })
@@ -319,8 +323,36 @@ struct HomeView: View {
             await store.toggleTodo(todo)
             if store.todos.first(where: { $0.id == todo.id })?.done != true {
                 dashboard.noteTodo(todo, done: false)   // the write failed and was put back
+            } else {
+                dashboard.noteTodoWritten(todo)
+                offerUndo(item)
             }
             ticking.remove(item.id)
+        }
+    }
+
+    private func offerUndo(_ item: HomeDoNextItem) {
+        undoTask?.cancel()
+        undoable = item
+        undoTask = Task {
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            undoable = nil
+        }
+    }
+
+    /// Puts the just-ticked to-do back through the plan's store (reported there if it fails).
+    private func undoTick() {
+        guard let item = undoable else { return }
+        undoTask?.cancel()
+        undoable = nil
+        let store = tripStores.store(for: item.tripID, member: family.currentMember)
+        Task {
+            guard let current = store.todos.first(where: { $0.id == item.todo.id }), current.done else { return }
+            await store.toggleTodo(current)
+            if store.todos.first(where: { $0.id == item.todo.id })?.done == false {
+                dashboard.noteTodo(item.todo, done: false)
+            }
         }
     }
 
@@ -328,7 +360,6 @@ struct HomeView: View {
     private func openPendingBookingEdit() {
         if let ctx = pendingBookingEdit {
             pendingBookingEdit = nil
-            dashboardDirty = true
             editingBooking = ctx
         }
     }

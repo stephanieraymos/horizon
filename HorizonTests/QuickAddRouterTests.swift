@@ -57,4 +57,19 @@ final class QuickAddRouterTests: XCTestCase {
         XCTAssertEqual(QuickAddRouter.routeForced(.todo, " Pay deposit "), QuickAddRoute(kind: .todo, title: "Pay deposit"))
         XCTAssertEqual(QuickAddRouter.routeForced(.expense, "Taxi $20")?.amount, 20)
     }
+
+    func testAmountsWithThousandsAndDecimals() {
+        func parsed(_ t: String) -> (Double?, String) { QuickAddRouter.amountAndTitle(t) }
+        XCTAssertEqual(parsed("Hotel $1,250").0, 1250)
+        XCTAssertEqual(parsed("Hotel $1,250").1, "Hotel")
+        XCTAssertEqual(parsed("$1,250.50 hotel").0, 1250.5)
+        XCTAssertEqual(parsed("$1,250.50 hotel").1, "hotel")
+        XCTAssertEqual(parsed("$12.5").0, 12.5)
+        XCTAssertEqual(parsed("$0.99").0, 0.99)
+        XCTAssertEqual(parsed("Rent $1200").0, 1200)
+        XCTAssertEqual(parsed("Rent $1200").1, "Rent")
+        XCTAssertEqual(parsed("$12,5").0, 12.5)          // a decimal comma
+        XCTAssertEqual(parsed("$1,200").0, 1200)
+        XCTAssertNil(parsed("no money here").0)
+    }
 }

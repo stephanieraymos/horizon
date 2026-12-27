@@ -53,6 +53,8 @@ struct TripDetailView: View {
     // Quick add (redesign Q1): the bar's text, its last result, and the editors it opens. The
     // sheets below are owned here, never by a row or by the bar.
     @State private var quickText = ""
+    /// What an editor opened by quick add must add before the typed text counts as used.
+    @State private var quickBaseline: (kind: QuickAddKind, count: Int)?
     @State private var quickNotice: QuickAddNotice?
     @State private var quickUndo: (() async -> Void)?
     @State private var quickBusy = false
@@ -438,7 +440,7 @@ struct TripDetailView: View {
             QuickCaptureView(store: detail, trip: current, familyID: current.familyID)
         }
         .foldSafeSheet(item: $editingReservation, aboveShell: editsAboveShell,
-                       onDismiss: { pendingAttachDoc = nil }) { res in
+                       onDismiss: { pendingAttachDoc = nil; quickEditorClosed() }) { res in
             ReservationEditView(reservation: res, attachingDocument: pendingAttachDoc).environment(detail)
         }
         .foldSafeSheet(item: $viewingReservation, aboveShell: editsAboveShell,
@@ -453,13 +455,15 @@ struct TripDetailView: View {
                 },
                 onDelete: { await detail.deleteReservation(res) })
         }
-        .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell) { ctx in
+        .foldSafeSheet(item: $editingActivity, aboveShell: editsAboveShell,
+                       onDismiss: quickEditorClosed) { ctx in
             ItineraryActivityEditView(store: detail, activity: ctx.activity,
                                       fromDayID: ctx.fromDayID, initialDate: ctx.date,
                                       initialTitle: ctx.initialTitle)
                 .environment(detail)
         }
-        .foldSafeSheet(item: $editingExpense, aboveShell: editsAboveShell) { expense in
+        .foldSafeSheet(item: $editingExpense, aboveShell: editsAboveShell,
+                       onDismiss: quickEditorClosed) { expense in
             ExpenseEditView(store: detail, expense: expense, travelerNames: current.travelers ?? [])
         }
         .foldSafeSheet(isPresented: $showAddPacking, aboveShell: editsAboveShell) {
@@ -575,6 +579,23 @@ struct TripDetailView: View {
         }
     }
 
+    private func quickCount(_ kind: QuickAddKind) -> Int {
+        switch kind {
+        case .activity, .meal: detail.itinerary.reduce(0) { $0 + $1.activities.count }
+        case .booking: detail.reservations.count
+        case .expense: detail.expenses.count
+        default: 0
+        }
+    }
+
+    /// An editor quick add opened has closed: the typed text is used up only if it saved something
+    /// (a cancelled editor leaves the text in the field).
+    private func quickEditorClosed() {
+        guard let base = quickBaseline else { return }
+        quickBaseline = nil
+        if quickCount(base.kind) > base.count { quickText = "" }
+    }
+
     private func quickExpense(title: String?, amount: Double?) -> Expense {
         Expense(tripID: detail.tripID, description: title, amount: amount ?? 0,
                 spentOn: current.departDate ?? Date(), status: .purchased)
@@ -587,15 +608,15 @@ struct TripDetailView: View {
         let title = route.title
         switch route.kind {
         case .activity, .meal:
+            quickBaseline = (route.kind, quickCount(route.kind))
             editingActivity = ItineraryEditContext(activity: nil, fromDayID: nil, date: quickAddDate,
                                                    initialTitle: title)
-            quickText = ""
         case .booking:
+            quickBaseline = (.booking, quickCount(.booking))
             editingReservation = Reservation(familyID: current.familyID, tripID: current.id, type: .other, title: title)
-            quickText = ""
         case .expense:
+            quickBaseline = (.expense, quickCount(.expense))
             editingExpense = quickExpense(title: title, amount: route.amount)
-            quickText = ""
         case .note:
             select(.files)
             showNotes = true
@@ -629,8 +650,16 @@ struct TripDetailView: View {
             guard await detail.saveTodo(todo) else { return }
             quickDone("Added “\(title)” to your to-dos", undo: { await detail.deleteTodo(todo) }, tab: .pack)
         case .link:
-            guard await detail.addLink(familyID: current.familyID, url: title, title: nil,
-                                       createdBy: family.currentMember?.userID) else { return }
+            // Only travel plans show the documents group, so anything else saves to the Links group.
+            let saved: Bool
+            if current.kind.isTravel {
+                saved = await detail.addLink(familyID: current.familyID, url: title, title: nil,
+                                             createdBy: family.currentMember?.userID)
+            } else {
+                let url = title.contains("://") ? title : "https://\(title)"
+                saved = await detail.addLink(title: url, url: url)
+            }
+            guard saved else { return }
             quickDone("Added the link", undo: nil, tab: .files)
         default:
             break

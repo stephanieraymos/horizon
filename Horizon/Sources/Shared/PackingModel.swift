@@ -3,11 +3,13 @@ import Foundation
 /// T5: the pure rules behind the Packing and to-dos tab (grouping order, counts, scope, the
 /// template offer) so they can be tested without a view. No `Date` comparison with `>=`/`<=`.
 enum PackingModel {
-    static let everyone = "Everyone"
+    static let shared = "Shared"
+    static let eachPerson = "Each person"
+    static let onePerson = "One person"
     static let other = "Other"
 
-    /// "Other" and "Everyone" are catch-alls and always sort last.
-    static func isCatchAll(_ title: String) -> Bool { title == other || title == everyone }
+    /// "Other", "Each person" and "Shared" are catch-alls and always sort last.
+    static func isCatchAll(_ title: String) -> Bool { [other, eachPerson, shared].contains(title) }
 
     /// Alphabetical, catch-all buckets last. Used for every packing group list.
     static func groupBefore(_ a: String, _ b: String) -> Bool {
@@ -29,26 +31,26 @@ enum PackingModel {
     /// Whose list the tab shows.
     enum Scope: Hashable {
         case all
-        case everyone
+        case shared
         case person(UUID)
     }
 
     static func matches(_ item: PackingItem, scope: Scope) -> Bool {
         switch scope {
         case .all: true
-        case .everyone: item.memberID == nil
+        case .shared: item.memberID == nil
         case .person(let id): item.memberID == id
         }
     }
 
-    /// The chips: All, each traveller who has items (by name), then Everyone last if anything is shared.
+    /// The chips: All, each traveller who has items (by name), then Shared last if there is any.
     static func scopes(items: [PackingItem], travelers: [(id: UUID, name: String)]) -> [Scope] {
         let owners = Set(items.compactMap(\.memberID))
         var out: [Scope] = [.all]
         out += travelers.filter { owners.contains($0.id) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             .map { .person($0.id) }
-        if items.contains(where: { $0.memberID == nil }) { out.append(.everyone) }
+        if items.contains(where: { $0.memberID == nil }) { out.append(.shared) }
         return out
     }
 
@@ -59,30 +61,44 @@ enum PackingModel {
         return onTrip.isEmpty ? members : onTrip
     }
 
+    /// One block of the tab: a heading (none when a single list is shown) and its lines.
     struct TabGroup: Equatable {
-        let title: String
-        let items: [PackingItem]
+        let title: String?
+        let lines: [PackLine]
     }
 
     struct TabRows: Equatable {
         let groups: [TabGroup]
-        /// Unpacked items not shown because of the cap.
+        /// Lines with something left to pack that are not shown because of the cap.
         let hidden: Int
     }
 
-    /// Unpacked rows for the tab, grouped by person (catch-all last), at most `limit` rows shown.
-    static func tabRows(items: [PackingItem], scope: Scope, name: (UUID) -> String?, limit: Int) -> TabRows {
-        let open = items.filter { !$0.checked && matches($0, scope: scope) }
-        let grouped = Dictionary(grouping: open) { item in item.memberID.flatMap(name) ?? everyone }
+    static let sharedHeading = "Shared · packed once"
+    static let eachHeading = "Each person · on every list"
+    static let oneHeading = "Just one person"
+
+    /// The tab's rows: lines with something left to pack, at most `limit` of them (an Each person line
+    /// counts once, however many copies it has). All shows the three kinds; one person's list shows
+    /// their own copies and items, and Shared the shared ones, each as a plain list.
+    static func tabRows(items: [PackingItem], scope: Scope, limit: Int) -> TabRows {
+        let open = lines(items.filter { matches($0, scope: scope) })
+            .filter { !$0.counts.isComplete }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let blocks: [(String?, [PackLine])]
+        if scope == .all {
+            blocks = [(sharedHeading, open.filter { $0.kind == .shared }), (eachHeading, open.filter { $0.kind == .each }),
+                      (oneHeading, open.filter { $0.kind != .shared && $0.kind != .each })]
+        } else {
+            blocks = [(nil, open)]
+        }
         var left = max(0, limit)
         var groups: [TabGroup] = []
-        for title in grouped.keys.sorted(by: groupBefore) {
-            let sorted = (grouped[title] ?? []).sorted { $0.item.localizedCaseInsensitiveCompare($1.item) == .orderedAscending }
-            let shown = Array(sorted.prefix(left))
+        for (title, lines) in blocks {
+            let shown = Array(lines.prefix(left))
             left -= shown.count
-            if !shown.isEmpty { groups.append(TabGroup(title: title, items: shown)) }
+            if !shown.isEmpty { groups.append(TabGroup(title: title, lines: shown)) }
         }
-        return TabRows(groups: groups, hidden: open.count - groups.reduce(0) { $0 + $1.items.count })
+        return TabRows(groups: groups, hidden: open.count - groups.reduce(0) { $0 + $1.lines.count })
     }
 
     // MARK: Shared / Each person / one person
@@ -111,6 +127,42 @@ enum PackingModel {
     static func lineIDs(containing ids: [UUID], in items: [PackingItem]) -> Set<UUID> {
         let groups = Set(items.filter { ids.contains($0.id) }.compactMap(\.packGroup))
         return Set(ids).union(items.filter { $0.packGroup.map(groups.contains) ?? false }.map(\.id))
+    }
+
+    /// The same, in a fixed order: the ids asked for, then the line's other copies.
+    static func allLineIDs(containing ids: [UUID], in items: [PackingItem]) -> [UUID] {
+        let all = lineIDs(containing: ids, in: items)
+        var seen = Set<UUID>()
+        return (ids + items.map(\.id).filter(all.contains)).filter { seen.insert($0).inserted }
+    }
+
+    /// Where a drag or a "Move to" menu wants a row: each side is either left alone or set.
+    enum Change<Value: Equatable>: Equatable {
+        case keep, set(Value)
+        func value(or old: Value) -> Value { if case .set(let new) = self { new } else { old } }
+    }
+
+    enum Move: Equatable {
+        case none
+        /// One person's copy of an Each person line can't be handed to someone else: nothing changes.
+        case refused
+        /// The whole line moves to the category.
+        case line([UUID], category: String?)
+        case row(PackingItem)
+    }
+
+    static func move(_ item: PackingItem, member: Change<UUID?>, category: Change<String?>, in items: [PackingItem]) -> Move {
+        let old = item.category?.nilIfBlank
+        let newMember = member.value(or: item.memberID), newCategory = category.value(or: old)
+        if item.packGroup != nil {
+            if newMember != item.memberID { return .refused }
+            return newCategory == old ? .none : .line(allLineIDs(containing: [item.id], in: items), category: newCategory)
+        }
+        guard newMember != item.memberID || newCategory != old else { return .none }
+        var row = item
+        row.memberID = newMember
+        row.category = newCategory
+        return .row(row)
     }
 
     /// What the database does to one row: a copy that is renamed or reassigned leaves its line.
@@ -241,6 +293,28 @@ enum PackingModel {
         return travelers.filter { !covered.contains($0) }
     }
 
+    /// Linked copies for one person, for every Each person line they are not on.
+    static func joiningRows(_ memberID: UUID, in items: [PackingItem], tripID: UUID) -> [PackingItem] {
+        lines(items).filter { $0.kind == .each && !$0.memberIDs.contains(memberID) }.map {
+            PackingItem(tripID: tripID, memberID: memberID, item: $0.name, category: $0.category,
+                        quantity: $0.quantity, packGroup: $0.id)
+        }
+    }
+
+    /// The names on the trip that match nobody in People: they can't have a list of their own.
+    static func namesWithoutPerson(of trip: Trip, among members: [FamilyMember]) -> [String] {
+        let known = Set(members.map { $0.name.lowercased() })
+        return (trip.travelers ?? []).filter { $0.nilIfBlank != nil && !known.contains($0.lowercased()) }
+    }
+
+    /// The child who ticked this row themselves, if one did.
+    static func tickedByChild(_ item: PackingItem, members: [FamilyMember]) -> FamilyMember? {
+        guard item.checked, let by = item.checkedBy else { return nil }
+        return members.first { $0.id == by && $0.role == .child }
+    }
+
+    static func firstName(_ name: String) -> String { name.split(separator: " ").first.map(String.init) ?? name }
+
     /// What each child has ticked off themselves, newest first; children with nothing ticked are left out.
     static func childTicks(items: [PackingItem], members: [FamilyMember]) -> [ChildTicks] {
         members.filter { $0.role == .child }.compactMap { child in
@@ -318,14 +392,20 @@ struct PackLine: Identifiable, Equatable {
     }
 }
 
-struct MergeCandidate: Equatable {
+struct MergeCandidate: Equatable, Identifiable {
     let name: String
     let items: [PackingItem]
+    var id: String { name.lowercased() }
+    /// How many lists it is on (the shared one counts as a list).
+    var lists: Int { Set(items.map(\.memberID)).count }
+    var category: String? { items.lazy.compactMap { $0.category?.nilIfBlank }.first }
+    var quantity: Int { items.map(\.quantity).max() ?? 1 }
 }
 
-struct ChildTicks: Equatable {
+struct ChildTicks: Equatable, Identifiable {
     let child: FamilyMember
     let items: [PackingItem]
+    var id: UUID { child.id }
 }
 
 /// To-do ordering and the overdue rule (civil days, not instants).

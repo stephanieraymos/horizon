@@ -639,9 +639,7 @@ struct TripDetailView: View {
             ExpenseEditView(store: detail, expense: expense, travelerNames: current.travelers ?? [])
         }
         .foldSafeSheet(isPresented: $showAddPacking, aboveShell: editsAboveShell) {
-            PackingItemEditView(store: detail, existing: nil,
-                                travelers: PackingModel.travelers(of: current, among: family.members),
-                                defaultPerson: nil, defaultCategory: nil)
+            PackingItemEditView(store: detail, trip: current, existing: nil)
         }
         .foldSafeSheet(isPresented: $showAddTodo, aboveShell: editsAboveShell) {
             TodoAddView(store: detail, familyID: current.familyID, existing: nil)

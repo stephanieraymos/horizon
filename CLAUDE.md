@@ -242,6 +242,13 @@ written and probed, not applied.** Probe: `supabase/tests/packing_each_probe.sql
 - Renaming or reassigning ONE copy takes it out of its line (trigger, mirrored by `detachedIfChanged`). Edit a whole line
   only with `setPackingLine`; build an edited row from the existing one, or its quantity and link are lost.
 - Spread an item with `strictTravelers`, never `travelers` (that one falls back to the whole family).
+- `savePacking` on an existing row PATCHes only the changed fields (`PackingPatch`), never `checked` or `pack_group`: the
+  row on screen may be older than a child's tick. An explicit null clears the person or category.
+- `setPackingLine` sends every copy's id (`PackingModel.allLineIDs`). A drag or menu move goes through `PackingModel.move`,
+  which refuses to hand one person's copy to someone else.
+- **Only an admin gets the app** (`HorizonAccess`): any other role gets `MyPackingView`, fed by the `fam_horizon_my_packing*`
+  and `fam_horizon_packing_tick` functions. A new load, intent, widget or Spotlight publisher must check for full access.
+  Demo: `-HorizonDemo -HorizonDemoRole child` (one trip) or `child-trips`.
 - All packing inserts go through `PackingWrites`, which retries without the new columns on a server that lacks them.
 - Ticks go through `fam_carousel_set_packing_checked`, so the linked Orbit task follows.
 

@@ -162,6 +162,30 @@ final class PackingLineTests: XCTestCase {
         XCTAssertEqual(ticks[0].items.map(\.item), ["New", "Old"])
     }
 
+    func testACopyIsNeverHandedToSomeoneElseAndItsCategoryMovesTheLine() {
+        let g = UUID()
+        let mine = item("Hat", who: mara, group: g), theirs = item("Hat", who: dev, group: g), tent = item("Tent")
+        let all = [mine, theirs, tent]
+        XCTAssertEqual(PackingModel.move(mine, member: .set(dev), category: .keep, in: all), .refused)
+        XCTAssertEqual(PackingModel.move(mine, member: .set(nil), category: .set("Clothes"), in: all), .refused)
+        XCTAssertEqual(PackingModel.move(mine, member: .set(mara), category: .keep, in: all), .none)
+        XCTAssertEqual(PackingModel.move(theirs, member: .keep, category: .set("Clothes"), in: all),
+                       .line([theirs.id, mine.id], category: "Clothes"))
+        var moved = tent; moved.memberID = mara
+        XCTAssertEqual(PackingModel.move(tent, member: .set(mara), category: .keep, in: all), .row(moved))
+    }
+
+    func testAJoiningTravellerGetsALinkedCopyOfEachLine() {
+        let g = UUID(), h = UUID()
+        let items = [item("Hat", who: mara, quantity: 2, group: g), item("Boots", who: mara, group: h),
+                     item("Boots", who: dev, group: h), item("Tent")]
+        let rows = PackingModel.joiningRows(dev, in: items, tripID: trip)
+        XCTAssertEqual(rows.map(\.item), ["Hat"])
+        XCTAssertEqual(rows[0].packGroup, g)
+        XCTAssertEqual(rows[0].quantity, 2)
+        XCTAssertFalse(rows[0].checked)
+    }
+
     // MARK: Templates and duplicates
 
     func testApplyingATemplateTwiceAddsNothingTheSecondTime() {
@@ -264,6 +288,80 @@ final class PackingLineTests: XCTestCase {
         XCTAssertTrue(shown.first?.contains("isn't available yet") ?? false, "\(shown)")
     }
 
+    /// The row on screen says unticked; Oliver ticked it since. Saving a new name must not untick it.
+    func testSavingAStaleRowNeverSendsTheTickOrTheLink() async throws {
+        let store = TripDetailStore(tripID: trip)
+        let stale = item("Hat", who: kid, checked: false, group: UUID())
+        store.packing = [stale]
+        let sent = OSAllocatedUnfairLock(initialState: [(String, String)]())
+        let g = try XCTUnwrap(stale.packGroup)
+        let answer = #"[{"id":"\#(stale.id)","trip_id":"\#(trip)","member_id":"\#(kid)","item":"Hat","checked":true,"auto_suggested":false,"category":"Clothes","quantity":2,"pack_group":"\#(g)","checked_by":"\#(kid)"}]"#
+        RequestStub.handler = { request in
+            sent.withLock { $0.append((request.httpMethod ?? "", Self.body(request))) }
+            return (200, answer)
+        }
+        var edited = stale
+        edited.category = "Clothes"; edited.quantity = 2
+        let saved = await store.savePacking(edited)
+        XCTAssertTrue(saved, "\(shown)")
+        let requests = sent.withLock { $0 }
+        XCTAssertEqual(requests.map(\.0), ["PATCH"])
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(requests[0].1.utf8)) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["category", "quantity"])
+        XCTAssertTrue(store.packing[0].checked, "the tick on the server is shown")
+        XCTAssertEqual(store.packing[0].checkedBy, kid)
+
+        // Nothing changed: nothing is sent.
+        let same = await store.savePacking(store.packing[0])
+        XCTAssertTrue(same)
+        XCTAssertEqual(sent.withLock { $0.count }, 1)
+    }
+
+    /// An editor opened before a reload sends only what she changed in it.
+    func testAnEditIsComparedWithTheRowItOpenedOn() throws {
+        let opened = item("Hat", who: mara)
+        var edited = opened; edited.memberID = nil
+        let json = try object(PackingPatch(from: opened, to: edited))
+        XCTAssertEqual(Set(json.keys), ["member_id"])
+        XCTAssertTrue(json["member_id"] is NSNull)
+        var current = opened; current.item = "Cap"; current.checked = true
+        let result = PackingPatch(from: opened, to: edited).applied(to: current)
+        XCTAssertEqual(result.item, "Cap")
+        XCTAssertNil(result.memberID)
+        XCTAssertTrue(result.checked)
+    }
+
+    func testMovingAnItemToOtherSendsANull() async throws {
+        let store = TripDetailStore(tripID: trip)
+        let row = PackingItem(tripID: trip, memberID: mara, item: "Hat", category: "Clothes")
+        store.packing = [row]
+        let sent = OSAllocatedUnfairLock(initialState: "")
+        let answer = #"[{"id":"\#(row.id)","trip_id":"\#(trip)","member_id":"\#(mara)","item":"Hat","checked":false,"category":null}]"#
+        RequestStub.handler = { request in
+            sent.withLock { $0 = Self.body(request) }
+            return (200, answer)
+        }
+        var moved = row; moved.category = nil
+        let saved = await store.savePacking(moved)
+        XCTAssertTrue(saved, "\(shown)")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent.withLock { $0 }.utf8)) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["category"])
+        XCTAssertTrue(body["category"] is NSNull)
+        XCTAssertNil(store.packing[0].category)
+    }
+
+    func testARefusedSaveChangesNothing() async {
+        let store = TripDetailStore(tripID: trip)
+        let row = item("Hat", who: mara)
+        store.packing = [row]
+        RequestStub.handler = { _ in (200, "[]") }
+        var renamed = row; renamed.item = "Cap"
+        let saved = await store.savePacking(renamed)
+        XCTAssertFalse(saved)
+        XCTAssertEqual(store.packing, [row])
+        XCTAssertEqual(shown.count, 1)
+    }
+
     func testALineEditSendsEveryParameterAndTakesTheServersRows() async {
         let store = TripDetailStore(tripID: trip)
         let g = UUID()
@@ -284,6 +382,10 @@ final class PackingLineTests: XCTestCase {
         for key in ["p_ids", "p_scope", "p_members", "p_item", "p_category", "p_quantity"] {
             XCTAssertTrue(body.contains(key), "missing \(key) in \(body)")
         }
+        for id in [mine.id, theirs.id] {
+            XCTAssertTrue(body.uppercased().contains(id.uuidString), "every copy of the line is sent: \(body)")
+        }
+        XCTAssertFalse(body.uppercased().contains(tent.id.uuidString))
     }
 
     func testDeletingALineFallsBackBeforeTheMigration() async {

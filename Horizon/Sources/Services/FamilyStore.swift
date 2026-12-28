@@ -60,7 +60,8 @@ final class FamilyStore {
                 .single()
                 .execute()
                 .value
-            let roster: [FamilyMember] = try await supabase
+            // Only the full app shows other people; a child's screen needs their own row alone.
+            let roster: [FamilyMember] = !me.isAdmin ? [me] : try await supabase
                 .from("fam_family_members")
                 .select()
                 .eq("family_id", value: me.familyID)
@@ -69,6 +70,7 @@ final class FamilyStore {
                 .execute()
                 .value
             guard LoadFlight.isCurrent(epoch) else { return }
+            AccessCache.save(me.role, for: userID)
             currentMember = me
             members = roster
             lastLoadFailure = nil

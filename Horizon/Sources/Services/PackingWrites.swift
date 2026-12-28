@@ -42,6 +42,26 @@ enum PackingWrites {
     }
 }
 
+extension PackingWrites {
+    /// The packing functions' refusals in words; anything else as it came.
+    static func readable(_ error: Error) -> Error {
+        if isMissingSchema(error) { return PackingLinesUnavailable() }
+        switch (error as? PostgrestError)?.message {
+        case "recurring_task":           return PackingRefused(reason: "Its Orbit task repeats. Stop the repeat in Orbit first.")
+        case "not_a_traveler":           return PackingRefused(reason: "Someone you picked isn't on this trip.")
+        case "packing_item_not_found":   return PackingRefused(reason: "It was already deleted.")
+        case "task_has_other_trip_rows": return PackingRefused(reason: "Its Orbit task is linked to something else on a trip.")
+        case "not_your_item":            return PackingRefused(reason: "Only the person it belongs to can tick it.")
+        default:                         return error
+        }
+    }
+}
+
+struct PackingRefused: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 /// Editing a whole line needs the server function; there is no safe way to do it one request at a time.
 struct PackingLinesUnavailable: LocalizedError {
     var errorDescription: String? { "Changing who packs an item isn't available yet." }

@@ -184,7 +184,7 @@ struct QuickCaptureView: View {
     private func personMenu(_ memberID: Binding<UUID?>) -> some View {
         Menu {
             Button { memberID.wrappedValue = nil } label: {
-                Label("Everyone", systemImage: memberID.wrappedValue == nil ? "checkmark" : "person.2")
+                Label(PackingModel.shared, systemImage: memberID.wrappedValue == nil ? "checkmark" : "person.2")
             }
             ForEach(family.members) { m in
                 Button { memberID.wrappedValue = m.id } label: {
@@ -192,7 +192,7 @@ struct QuickCaptureView: View {
                 }
             }
         } label: {
-            Text(memberID.wrappedValue.flatMap { family.memberName(id: $0) } ?? "Everyone")
+            Text(memberID.wrappedValue.flatMap { family.memberName(id: $0) } ?? PackingModel.shared)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(Theme.Colors.brand)
         }

@@ -13,6 +13,13 @@ final class DemoRouteTests: XCTestCase {
         XCTAssertNil(DemoMode.parseState(["-HorizonDemo"]))
     }
 
+    func testChildRole() {
+        XCTAssertEqual(DemoMode.parseChildRole(["-HorizonDemoRole", "child"]), .child)
+        XCTAssertEqual(DemoMode.parseChildRole(["-HorizonDemoRole", "child-trips"]), .childTrips)
+        XCTAssertNil(DemoMode.parseChildRole(["-HorizonDemoRole", "admin"]))
+        XCTAssertNil(DemoMode.parseChildRole(["-HorizonDemo"]))
+    }
+
     func testHomeRoute() {
         XCTAssertEqual(DemoMode.parseRoute(["-HorizonDemoRoute", "home"]), .home)
         XCTAssertNil(DemoMode.parseRoute(["-HorizonDemo"]))

@@ -25,6 +25,9 @@ final class PackingTemplatesStore {
     /// Single-flight (horizon#2); publishes only on success, never across an
     /// account change.
     func load(joining: Bool = true) async {
+        #if DEBUG
+        guard !DemoMode.isActive else { return }
+        #endif
         try? await flight.run(joining: joining) { [weak self] in
             await self?.performLoad()
         }
@@ -59,6 +62,14 @@ final class PackingTemplatesStore {
             return true
         } catch { return false /* non-fatal */ }
     }
+
+    #if DEBUG
+    /// Demo mode only (`DemoMode`): a sample template without a fetch.
+    func replaceForDemo(_ rows: [PackingTemplate], items: [PackingTemplateItem]) {
+        templates = rows
+        itemsByTemplate = Dictionary(grouping: items, by: \.templateID)
+    }
+    #endif
 
     /// Sign-out or a different account: nothing of the old account survives.
     func resetForAccountChange() {

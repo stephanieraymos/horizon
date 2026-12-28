@@ -19,7 +19,8 @@ enum IntentStores {
     /// RootView's launch: wait for the stored session, validate it, load, and
     /// recover once from a 42501. Throws `.signedOut` only for no or a dead
     /// session; offline (including a stored session the launch could not
-    /// refresh) or a failed family/trips load is `.loadFailed`.
+    /// refresh) or a failed family/trips load is `.loadFailed`. Somebody who isn't
+    /// an admin gets `.notAllowed` before any trip is read.
     static func loadedTrips() async throws -> [Trip] {
         guard let auth, let storedSession, let trips, let family else { throw HorizonIntentError.notReady }
         let resolved = await storedSession.waitUntilResolved()
@@ -33,12 +34,19 @@ enum IntentStores {
         case .proceed:   break
         }
         await family.refreshIfStale()
-        await trips.refreshIfStale()
-        let denied = [family.lastLoadFailure, trips.lastLoadFailure]
-            .compactMap { $0 }
-            .first { SessionRules.isPermissionDenied($0) }
-        if let denied, await auth.recoverFromPermissionDenied(denied) {
+        if let failure = family.lastLoadFailure, SessionRules.isPermissionDenied(failure),
+           await auth.recoverFromPermissionDenied(failure) {
             await family.load(joining: false)
+        }
+        switch HorizonAccess.decide(userID: auth.userID, member: family.currentMember,
+                                    cached: AccessCache.role(for: auth.userID)) {
+        case .full:    break
+        case .limited: throw HorizonIntentError.notAllowed
+        case .unknown: throw HorizonIntentError.loadFailed
+        }
+        await trips.refreshIfStale()
+        if let failure = trips.lastLoadFailure, SessionRules.isPermissionDenied(failure),
+           await auth.recoverFromPermissionDenied(failure) {
             await trips.load(joining: false)
         }
         guard IntentLogic.dataLoaded(hasFamily: family.familyID != nil, tripsLoaded: trips.hasLoaded) else {
@@ -49,7 +57,7 @@ enum IntentStores {
 }
 
 enum HorizonIntentError: Error, CustomLocalizedStringResourceConvertible {
-    case notReady, signedOut, loadFailed, tripNotFound, emptyItem, itemTooLong, saveFailed
+    case notReady, signedOut, loadFailed, tripNotFound, emptyItem, itemTooLong, saveFailed, notAllowed
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -60,6 +68,7 @@ enum HorizonIntentError: Error, CustomLocalizedStringResourceConvertible {
         case .emptyItem:    return "There was nothing to add."
         case .itemTooLong:  return "That's too long for one item. Use Quick Add in Horizon for longer notes."
         case .saveFailed:   return "Horizon couldn't save it. Nothing was added."
+        case .notAllowed:   return "Ask a parent to do this in Horizon."
         }
     }
 }

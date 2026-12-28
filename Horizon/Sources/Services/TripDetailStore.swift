@@ -54,7 +54,14 @@ final class TripDetailStore {
         self.tripID = tripID
         #if DEBUG
         // Signed out, the live fetches return nothing; demo mode shows sample rows.
-        if DemoMode.isActive { fetchSnapshot = { store in DemoMode.detailSnapshot(tripID: store.tripID) } }
+        if DemoMode.isActive {
+            fetchSnapshot = { store in
+                var snapshot = DemoMode.detailSnapshot(tripID: store.tripID)
+                // A reload keeps the ticks and edits made on screen, as the server would.
+                if store.loadedParts.contains(.packing) { snapshot.packing = store.packing }
+                return snapshot
+            }
+        }
         #endif
     }
 
@@ -922,16 +929,17 @@ final class TripDetailStore {
 
     /// Saves ONE row. Renaming or reassigning one copy of an "Each person" line takes it out of the
     /// line, here and on the server; `setPackingLine` edits the whole line.
+    ///
+    /// A row that is already on the list is UPDATED, and only the fields that differ from `original`
+    /// (default: the row on screen) are sent. A whole-row write would put back a tick somebody else
+    /// changed since this copy was read.
     @discardableResult
-    func savePacking(_ item: PackingItem) async -> Bool {
-        // Decided BEFORE the write: only a row that is new gets an Orbit task.
-        let old = packing.first(where: { $0.id == item.id })
-        let isNew = old == nil
-        let item = PackingModel.detachedIfChanged(item, from: old)
-        if appliedInDemo({
-            if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = item }
-            else { packing.append(item) }
-        }) { return true }
+    func savePacking(_ item: PackingItem, from original: PackingItem? = nil) async -> Bool {
+        if let current = packing.first(where: { $0.id == item.id }) {
+            return await updatePacking(PackingPatch(from: original ?? current, to: item), on: current)
+        }
+        // Only a row that is new gets an Orbit task.
+        if appliedInDemo({ packing.append(item) }) { return true }
         do {
             let saved = try await PackingWrites.save([item], upsert: true).first ?? item
             // Optimistic local update — no full trip reload (that took seconds and
@@ -939,7 +947,24 @@ final class TripDetailStore {
             noteWrite()
             if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = saved }
             else { packing.append(saved) }
-            if isNew { requestPackingTasks(for: [item.id]) }
+            requestPackingTasks(for: [item.id])
+            return true
+        } catch { failed("save the packing item", error); return false }
+    }
+
+    private func updatePacking(_ patch: PackingPatch, on current: PackingItem) async -> Bool {
+        guard !patch.isEmpty else { return true }
+        func put(_ row: PackingItem) {
+            if let i = packing.firstIndex(where: { $0.id == row.id }) { packing[i] = row }
+        }
+        if appliedInDemo({ put(PackingModel.detachedIfChanged(patch.applied(to: current), from: current)) }) { return true }
+        do {
+            let rows: [PackingItem] = try await supabase.from("fam_trip_packing")
+                .update(patch).eq("id", value: current.id).select().execute().value
+            try WrittenRows.require(rows)
+            noteWrite()
+            // The server's row: it carries the tick and the line link as they are now.
+            put(rows[0])
             return true
         } catch { failed("save the packing item", error); return false }
     }
@@ -982,6 +1007,8 @@ final class TripDetailStore {
     func setPackingLine(ids: [UUID], item: String, category: String?, quantity: Int,
                         for audience: PackAudience) async -> Bool {
         guard !ids.isEmpty else { return false }
+        // Always every row of the line, so the server never works from one copy.
+        let ids = PackingModel.allLineIDs(containing: ids, in: packing)
         if appliedInDemo({
             packing = PackingModel.settingLine(ids: ids, item: item, category: category, quantity: quantity,
                                                for: audience, in: packing, tripID: tripID)
@@ -992,13 +1019,29 @@ final class TripDetailStore {
                     ids: ids, audience: audience, item: item, category: category, quantity: quantity))
                 .execute().value
             noteWrite()
-            let replaced = PackingModel.lineIDs(containing: ids, in: packing).union(rows.map(\.id))
+            let replaced = Set(ids).union(rows.map(\.id))
             packing = packing.filter { !replaced.contains($0.id) } + rows
             return true
         } catch {
-            failed("update the packing item", PackingWrites.isMissingSchema(error) ? PackingLinesUnavailable() : error)
+            failed("update the packing item", PackingWrites.readable(error))
             return false
         }
+    }
+
+    /// Puts a traveller who joined later on every Each person line they are missing from: linked
+    /// copies, in one insert.
+    @discardableResult
+    func addToEachLines(_ memberID: UUID) async -> Bool {
+        let rows = PackingModel.joiningRows(memberID, in: packing, tripID: tripID)
+        guard !rows.isEmpty else { return true }
+        if appliedInDemo({ packing += rows }) { return true }
+        do {
+            let saved = try await PackingWrites.save(rows)
+            noteWrite()
+            packing += saved
+            requestPackingTasks(for: saved.map(\.id))
+            return true
+        } catch { failed("add the packing items", error); return false }
     }
 
     /// Moves every copy of a line to a category (nil clears it), in one request.
@@ -1038,7 +1081,7 @@ final class TripDetailStore {
             noteWrite()
             packing.removeAll { ids.contains($0.id) }
             return true
-        } catch { failed("delete the packing item", error); return false }
+        } catch { failed("delete the packing item", PackingWrites.readable(error)); return false }
     }
 
     private struct PackingTaskParams: Encodable { let p_ids: [UUID] }

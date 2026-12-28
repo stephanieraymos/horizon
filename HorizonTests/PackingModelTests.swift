@@ -10,9 +10,9 @@ final class PackingModelTests: XCTestCase {
     }
 
     func testCatchAllGroupsSortLast() {
-        let titles = ["Everyone", "Zed", "Other", "Amy", "bob"].sorted(by: PackingModel.groupBefore)
+        let titles = ["Shared", "Zed", "Other", "Each person", "Amy", "bob"].sorted(by: PackingModel.groupBefore)
         XCTAssertEqual(Array(titles.prefix(3)), ["Amy", "bob", "Zed"])
-        XCTAssertEqual(Set(titles.suffix(2)), ["Everyone", "Other"])
+        XCTAssertEqual(titles.suffix(3), ["Each person", "Other", "Shared"])
     }
 
     func testCounts() {
@@ -25,34 +25,42 @@ final class PackingModelTests: XCTestCase {
         XCTAssertTrue(PackingModel.counts([item("a", checked: true)]).isComplete)
     }
 
-    func testScopesAllThenPeopleThenEveryoneLast() {
+    func testScopesAllThenPeopleThenSharedLast() {
         let mara = UUID(), dev = UUID(), idle = UUID()
         let items = [item("a", who: mara), item("b", who: dev), item("c")]
         let s = PackingModel.scopes(items: items, travelers: [(mara, "Mara"), (dev, "Dev"), (idle, "Idle")])
-        XCTAssertEqual(s, [.all, .person(dev), .person(mara), .everyone])
+        XCTAssertEqual(s, [.all, .person(dev), .person(mara), .shared])
         XCTAssertEqual(PackingModel.scopes(items: [item("x", who: mara)], travelers: [(mara, "Mara")]),
                        [.all, .person(mara)])
     }
 
-    func testTabRowsGroupEveryoneLastAndHideCheckedItems() {
-        let mara = UUID()
+    func testTabRowsShowTheThreeKindsAndHidePackedLines() {
+        let mara = UUID(), dev = UUID(), g = UUID(), done = UUID()
+        func copy(_ name: String, _ who: UUID, _ group: UUID, checked: Bool = false) -> PackingItem {
+            PackingItem(tripID: trip, memberID: who, item: name, checked: checked, packGroup: group)
+        }
         let items = [item("Sunscreen"), item("Charger", who: mara), item("Hat", who: mara, checked: true),
-                     item("Adapter", who: mara)]
-        let rows = PackingModel.tabRows(items: items, scope: .all, name: { $0 == mara ? "Mara" : nil }, limit: 10)
-        XCTAssertEqual(rows.groups.map(\.title), ["Mara", "Everyone"])
-        XCTAssertEqual(rows.groups[0].items.map(\.item), ["Adapter", "Charger"])
+                     item("Adapter", who: mara), copy("Socks", mara, g, checked: true), copy("Socks", dev, g),
+                     copy("Boots", mara, done, checked: true), copy("Boots", dev, done, checked: true)]
+        let rows = PackingModel.tabRows(items: items, scope: .all, limit: 10)
+        XCTAssertEqual(rows.groups.map(\.title), [PackingModel.sharedHeading, PackingModel.eachHeading, PackingModel.oneHeading])
+        XCTAssertEqual(rows.groups.map { $0.lines.map(\.name) }, [["Sunscreen"], ["Socks"], ["Adapter", "Charger"]])
+        XCTAssertEqual(rows.groups[1].lines[0].counts, PackingModel.Counts(packed: 1, total: 2))
         XCTAssertEqual(rows.hidden, 0)
-        let mine = PackingModel.tabRows(items: items, scope: .person(mara), name: { _ in "Mara" }, limit: 10)
-        XCTAssertEqual(mine.groups.count, 1)
-        let shared = PackingModel.tabRows(items: items, scope: .everyone, name: { _ in "Mara" }, limit: 10)
-        XCTAssertEqual(shared.groups.map(\.title), ["Everyone"])
+        let mine = PackingModel.tabRows(items: items, scope: .person(dev), limit: 10)
+        XCTAssertEqual(mine.groups.map(\.title), [nil])
+        XCTAssertEqual(mine.groups[0].lines.map(\.name), ["Socks"], "their copy only")
+        XCTAssertEqual(mine.groups[0].lines[0].items.count, 1)
+        let shared = PackingModel.tabRows(items: items, scope: .shared, limit: 10)
+        XCTAssertEqual(shared.groups.flatMap(\.lines).map(\.name), ["Sunscreen"])
     }
 
-    func testTabRowsCapCountsHiddenItems() {
-        let items = (1...8).map { item("Item \($0)") }
-        let rows = PackingModel.tabRows(items: items, scope: .all, name: { _ in nil }, limit: 5)
-        XCTAssertEqual(rows.groups.flatMap(\.items).count, 5)
-        XCTAssertEqual(rows.hidden, 3)
+    func testTabRowsCapCountsLinesNotCopies() {
+        let g = UUID()
+        let copies = (0..<4).map { _ in PackingItem(tripID: trip, memberID: UUID(), item: "Socks", packGroup: g) }
+        let rows = PackingModel.tabRows(items: (1...8).map { item("Item \($0)") } + copies, scope: .all, limit: 5)
+        XCTAssertEqual(rows.groups.flatMap(\.lines).count, 5)
+        XCTAssertEqual(rows.hidden, 4)
     }
 
     func testTemplateOffer() {

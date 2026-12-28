@@ -111,6 +111,42 @@ struct PackingItem: Codable, Identifiable, Hashable {
     }
 }
 
+/// What an edit changed on ONE existing row. Only these fields are written: `checked` and `pack_group`
+/// are never part of an edit, so a copy read before somebody ticked it cannot untick it. A cleared person
+/// (Shared) or category (Other) is an explicit null; an omitted key would leave the old value.
+struct PackingPatch: Encodable, Equatable {
+    private(set) var item: String?
+    private(set) var memberID: UUID??
+    private(set) var category: String??
+    private(set) var quantity: Int?
+
+    init(from old: PackingItem, to new: PackingItem) {
+        if new.item != old.item { item = new.item }
+        if new.memberID != old.memberID { memberID = .some(new.memberID) }
+        if new.category?.nilIfBlank != old.category?.nilIfBlank { category = .some(new.category?.nilIfBlank) }
+        if new.quantity != old.quantity { quantity = new.quantity }
+    }
+
+    var isEmpty: Bool { item == nil && memberID == nil && category == nil && quantity == nil }
+
+    func applied(to row: PackingItem) -> PackingItem {
+        var out = row
+        if let item { out.item = item }
+        if let memberID { out.memberID = memberID }
+        if let category { out.category = category }
+        if let quantity { out.quantity = quantity }
+        return out
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: PackingItem.CodingKeys.self)
+        if let item { try c.encode(item, forKey: .item) }
+        if let memberID { try c.encode(memberID, forKey: .memberID) }     // encodes null when cleared
+        if let category { try c.encode(category, forKey: .category) }
+        if let quantity { try c.encode(quantity, forKey: .quantity) }
+    }
+}
+
 /// A packing row without the quantity and pack_group columns, for a database that lacks them.
 struct OriginalPackingRow: Encodable {
     let row: PackingItem

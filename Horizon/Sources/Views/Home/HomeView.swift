@@ -91,31 +91,25 @@ struct HomeView: View {
     var body: some View {
         let model = agendaModel
         let state = loadState(model: model)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Q2: one shared entry point; the empty state and the sections keep their own add buttons.
-                if state == .loaded { quickAddRow }
-                LoadStateView(state: state, retry: { Task { await reload() } }, empty: { emptyState(model) }) {
-                    if state == .loading { skeleton } else { content(model) }
-                }
-            }
-            .padding()
-            // Readable width: one column caps at 672 so the dashboard is not an
-            // iPhone screen pulled wide; two columns get a wider cap.
-            .frame(maxWidth: useTwoColumns(model) ? HomeLayout.doubleColumnMax : HomeLayout.singleColumnMax)
-            // Exactly the width offered: one over-wide child must not widen (and so re-centre and clip)
-            // the whole page at accessibility sizes (redesign D1). Not `containerRelativeFrame`: that
-            // is the full container width, side safe areas included, so on the unfolded Duo the page was
-            // wider than the space beside the trailing strip and its left edge was cut off.
-            .frame(minWidth: 0, maxWidth: .infinity)
+        // Wide and loaded: two columns that scroll on their own, so the agenda starts at the very
+        // top and neither side scrolls away to leave half the page blank (unfolded Duo, iPad).
+        let columns = state == .loaded && useTwoColumns(model)
+        // One stable container: the sheets, task and width reading below survive the layout switch.
+        ZStack {
+            if columns { wideColumns(model) } else { singleColumn(model, state: state) }
         }
         .background(Theme.Colors.background)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
         .navigationTitle(greeting)
+        // Two columns draw the greeting in the left one. The title stays set (it names Back on a
+        // pushed screen) but takes no large-title band above the agenda.
+        .navigationBarTitleDisplayMode(columns ? .inline : .automatic)
         .toolbar {
+            if columns {
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     continuity.openNote = nil
@@ -205,36 +199,93 @@ struct HomeView: View {
 
     // MARK: Content
 
+    /// Narrow, folded, accessibility sizes, and every loading / empty / failed state.
+    private func singleColumn(_ model: HomeAgendaModel, state: LoadState) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                dateLine
+                // Q2: one shared entry point; the empty state and the sections keep their own add buttons.
+                if state == .loaded { quickAddRow }
+                LoadStateView(state: state, retry: { Task { await reload() } }, empty: { emptyState(model) }) {
+                    if state == .loading { skeleton } else { content(model) }
+                }
+            }
+            .padding()
+            // Readable width: one column caps at 672 so the dashboard is not an
+            // iPhone screen pulled wide.
+            .frame(maxWidth: HomeLayout.singleColumnMax)
+            // Exactly the width offered: one over-wide child must not widen (and so re-centre and clip)
+            // the whole page at accessibility sizes (redesign D1). Not `containerRelativeFrame`: that
+            // is the full container width, side safe areas included, so on the unfolded Duo the page was
+            // wider than the space beside the trailing strip and its left edge was cut off.
+            .frame(minWidth: 0, maxWidth: .infinity)
+        }
+    }
+
+    /// Left: greeting, date, Add, the hero and the other cards. Right: the agenda. Each column
+    /// scrolls on its own; `.refreshable` on the page reaches both.
+    private func wideColumns(_ model: HomeAgendaModel) -> some View {
+        HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text(greeting).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    dateLine
+                    quickAddRow
+                    bookingsWarning
+                    left(model)
+                    lookingBack(model)
+                }
+                .padding(.vertical)
+                .padding(.leading)
+                .padding(.trailing, 11)
+                .frame(minWidth: 0, maxWidth: .infinity)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) { agenda(model) }
+                    .padding(.vertical)
+                    .padding(.leading, 11)
+                    .padding(.trailing)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: HomeLayout.doubleColumnMax)
+        .frame(minWidth: 0, maxWidth: .infinity)
+    }
+
+    private var dateLine: some View {
+        Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            .font(.subheadline).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var bookingsWarning: some View {
+        if dashboard.loadError != nil {
+            // Bookings failed, the rest is fine: say so instead of silently omitting them.
+            HStack(spacing: Theme.Spacing.s) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("Couldn't load your bookings.").font(.subheadline)
+                Spacer(minLength: 0)
+                Button("Try again") { Task { await dashboard.load() } }
+                    .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+            }
+            .padding(Theme.Spacing.m)
+            .horizonCard()
+        }
+    }
+
     @ViewBuilder
     private func content(_ model: HomeAgendaModel) -> some View {
-        let wide = useTwoColumns(model)
         VStack(alignment: .leading, spacing: 22) {
-            if dashboard.loadError != nil {
-                // Bookings failed, the rest is fine: say so instead of silently omitting them.
-                HStack(spacing: Theme.Spacing.s) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("Couldn't load your bookings.").font(.subheadline)
-                    Spacer(minLength: 0)
-                    Button("Try again") { Task { await dashboard.load() } }
-                        .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
-                }
-                .padding(Theme.Spacing.m)
-                .horizonCard()
-            }
+            bookingsWarning
             if model.isEmpty {
                 // Nothing upcoming (there is a past, or the months and years to look back on).
                 quietCard
                 lookingBack(model)
-            } else if wide {
-                HStack(alignment: .top, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 22) { left(model) }
-                        .frame(maxWidth: .infinity, alignment: .top)
-                    VStack(alignment: .leading, spacing: 22) { right(model) }
-                        .frame(maxWidth: .infinity, alignment: .top)
-                }
             } else {
                 left(model)
-                right(model)
+                agenda(model)
+                lookingBack(model)
             }
         }
     }
@@ -277,12 +328,11 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func right(_ model: HomeAgendaModel) -> some View {
+    private func agenda(_ model: HomeAgendaModel) -> some View {
         if !model.items.isEmpty {
             HomeAgenda(model: model, filter: $filter, open: open, openPlan: openPlan,
                        showAllCountdowns: { continuity.showsAllCountdowns(in: .home).wrappedValue = true })
         }
-        lookingBack(model)
     }
 
     private func lookingBack(_ model: HomeAgendaModel) -> some View {

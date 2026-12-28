@@ -88,7 +88,7 @@ struct PasteReservationSheet: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(r.title.isEmpty ? r.type.label : r.title).font(.subheadline.weight(.medium))
                                         if let start = r.startAt {
-                                            Text(start, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                            Text(BookingTime.text(start))
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
                                     }
@@ -245,11 +245,8 @@ private struct ReservationDraftRow: View {
 
     private func field(_ label: String, date: Date?) -> some View {
         LabeledContent(label) {
-            if let date, Calendar.current.startOfDay(for: date) == date {
-                // A date with no stated time is stored at midnight; don't show a made-up time.
-                Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
-            } else if let date {
-                Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+            if let date {
+                Text(BookingTime.text(date, weekday: true))
             } else {
                 Text("Not in text").foregroundStyle(.tertiary)
             }

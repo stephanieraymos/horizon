@@ -109,11 +109,12 @@ enum NotificationManager {
     }
 
     private static func reservationBody(_ res: Reservation, start: Date) -> String {
-        let time = start.formatted(date: .omitted, time: .shortened)
+        let what = BookingTime.hasTime(start)
+            ? "\(res.type.label) at \(start.formatted(date: .omitted, time: .shortened))" : res.type.label
         if let conf = res.confirmationNumber?.nilIfBlank {
-            return "\(res.type.label) at \(time) · Conf \(conf)"
+            return "\(what) · Conf \(conf)"
         }
-        return "\(res.type.label) at \(time)"
+        return what
     }
 
     private static func schedule(id: String, title: String, body: String, at date: Date) {

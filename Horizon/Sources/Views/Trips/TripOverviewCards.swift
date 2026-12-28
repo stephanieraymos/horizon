@@ -83,7 +83,7 @@ struct OverviewNextUpCard: View {
 
     private func bookingSubtitle(_ res: Reservation) -> String {
         guard let start = res.startAt else { return res.type.label }
-        let when = start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+        let when = BookingTime.text(start, weekday: true)
         return "\(res.type.label), \(when)"
     }
 }

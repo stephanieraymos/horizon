@@ -57,6 +57,24 @@ enum ReservationType: String, Codable, CaseIterable, Hashable {
     }
 }
 
+/// `start_at` / `end_at` are timestamps with no "date only" flag: a booking saved without a time
+/// is local midnight, so midnight reads as "no time" and only the date is shown.
+enum BookingTime {
+    static func hasTime(_ date: Date, calendar: Calendar = .current) -> Bool {
+        date != calendar.startOfDay(for: date)
+    }
+
+    /// "Jul 14, 3:00 PM" ("Tue, Jul 14, 3:00 PM" with `weekday`); "Jul 14" when there is no time.
+    static func text(_ date: Date, weekday: Bool = false, calendar: Calendar = .current,
+                     locale: Locale = .current) -> String {
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).day()
+        if weekday { style = style.weekday(.abbreviated) }
+        if hasTime(date, calendar: calendar) { style = style.hour().minute() }
+        return date.formatted(style)
+    }
+}
+
 /// Mirror of `fam_reservations`. Generic fields cover every type; `details`
 /// holds the type-specific extras (airline, flight number, etc.).
 struct Reservation: Codable, Identifiable, Hashable {

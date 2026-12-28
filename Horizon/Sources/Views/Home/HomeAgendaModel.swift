@@ -168,7 +168,7 @@ struct HomeAgendaModel {
             items.append(HomeAgendaItem(
                 id: "res-\(r.id.uuidString)", kind: .reservation,
                 title: r.title.isEmpty ? r.type.label : r.title, detail: trip.name,
-                whenText: start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()),
+                whenText: BookingTime.text(start, weekday: true),
                 symbol: r.type.systemImage, dataKind: .booking, daysAway: away, moment: start,
                 wording: CountdownWording.describe(daysAway: away, daysLeft: nil), target: .booking(r, trip)))
         }

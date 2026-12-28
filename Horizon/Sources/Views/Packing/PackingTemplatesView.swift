@@ -218,8 +218,9 @@ struct ApplyTemplateSheet: View {
     private func apply() async {
         guard let template = selectedTemplate else { return }
         isApplying = true
-        let items = templates.items(for: template.id).map { (item: $0.item, category: $0.category) }
-        let added = await store.applyTemplate(items: items, to: Array(selectedMembers))
+        // Traveller order, so the rows are always built the same way.
+        let added = await store.applyTemplate(items: templates.items(for: template.id),
+                                              to: eligibleMembers.map(\.id).filter(selectedMembers.contains))
         isApplying = false
         if added != nil { dismiss() }
     }

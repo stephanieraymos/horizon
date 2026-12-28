@@ -648,10 +648,11 @@ struct PackingItemEditView: View {
 
     private func save() async {
         // memberID may be nil — that means "Everyone" (shared), which is valid.
-        let updated = PackingItem(id: existing?.id ?? UUID(), tripID: store.tripID, memberID: memberID,
-                                  item: item.trimmingCharacters(in: .whitespaces),
-                                  checked: existing?.checked ?? false,
-                                  category: categoryText.nilIfBlank)
+        // Start from the existing row, so its quantity and its link to the other copies are kept.
+        var updated = existing ?? PackingItem(tripID: store.tripID, memberID: memberID, item: "")
+        updated.memberID = memberID
+        updated.item = item.trimmingCharacters(in: .whitespaces)
+        updated.category = categoryText.nilIfBlank
         // Stay open on failure: the store reported it through ActionErrors.
         // A failed save brings Save back (no stuck spinner); success dismisses.
         if await SaveFlow.run(setSaving: { isSaving = $0 }, { await store.savePacking(updated) }) { dismiss() }

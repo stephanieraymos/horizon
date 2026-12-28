@@ -118,18 +118,44 @@ final class PackingTemplatesStore {
     // MARK: - Item CRUD
 
     @discardableResult
-    func addItem(templateID: UUID, item: String, category: String?) async -> Bool {
+    func addItem(templateID: UUID, item: String, category: String?,
+                 scope: PackingTemplateItem.Scope = .each, quantity: Int = 1) async -> Bool {
         let trimmed = item.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
         let sort = (itemsByTemplate[templateID]?.map(\.sort).max() ?? -1) + 1
         do {
-            let row: PackingTemplateItem = try await supabase.from("fam_packing_template_items")
-                .insert(PackingTemplateItem(templateID: templateID, item: trimmed, category: category, sort: sort))
-                .select().single().execute().value
+            let rows = try await PackingWrites.insertTemplateItems([PackingTemplateItem(
+                templateID: templateID, item: trimmed, category: category, sort: sort,
+                scope: scope, quantity: quantity)])
             flight.noteWrite()
-            itemsByTemplate[templateID, default: []].append(row)
+            itemsByTemplate[templateID, default: []].append(contentsOf: rows)
             return true
         } catch { self.error = error.localizedDescription; ActionErrors.shared.report("add the item", error); return false }
+    }
+
+    /// Saves an edited item (name, category, scope, quantity).
+    @discardableResult
+    func updateItem(_ item: PackingTemplateItem) async -> Bool {
+        struct P: Encodable {
+            let row: PackingTemplateItem
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: PackingTemplateItem.CodingKeys.self)
+                try c.encode(row.item, forKey: .item)
+                try c.encode(row.category, forKey: .category)   // an explicit null clears it
+                try c.encode(row.scope, forKey: .scope)
+                try c.encode(row.quantity, forKey: .quantity)
+            }
+        }
+        do {
+            let rows: [WrittenRow] = try await supabase.from("fam_packing_template_items")
+                .update(P(row: item)).eq("id", value: item.id).select("id").execute().value
+            try WrittenRows.require(rows)
+            flight.noteWrite()
+            if let i = itemsByTemplate[item.templateID]?.firstIndex(where: { $0.id == item.id }) {
+                itemsByTemplate[item.templateID]?[i] = item
+            }
+            return true
+        } catch { self.error = error.localizedDescription; ActionErrors.shared.report("update the item", error); return false }
     }
 
     func deleteItem(_ item: PackingTemplateItem) async {
@@ -142,27 +168,18 @@ final class PackingTemplatesStore {
         } catch { self.error = error.localizedDescription; ActionErrors.shared.report("delete the item", error) }
     }
 
-    /// Creates a template from an existing trip's packing items (deduped by name).
+    /// Creates a template from an existing trip's packing items (deduped by name; Shared stays Shared).
     @discardableResult
     func createTemplate(fromPacking packing: [PackingItem], familyID: UUID,
                         name: String, icon: String, createdBy: UUID?) async -> PackingTemplate? {
         guard let template = await createTemplate(familyID: familyID, name: name, icon: icon, createdBy: createdBy)
         else { return nil }
-        var seen = Set<String>()
-        var rows: [PackingTemplateItem] = []
-        var sort = 0
-        for p in packing {
-            let key = p.item.lowercased()
-            if seen.contains(key) { continue }
-            seen.insert(key)
-            rows.append(PackingTemplateItem(templateID: template.id, item: p.item, category: p.category, sort: sort))
-            sort += 1
-        }
+        let rows = PackingModel.templateItems(from: packing, templateID: template.id)
         guard !rows.isEmpty else { return template }
         do {
-            try await supabase.from("fam_packing_template_items").insert(rows).execute()
+            let saved = try await PackingWrites.insertTemplateItems(rows)
             flight.noteWrite()
-            itemsByTemplate[template.id] = rows
+            itemsByTemplate[template.id] = saved
         } catch {
             self.error = error.localizedDescription
             ActionErrors.shared.report("save the template", error)

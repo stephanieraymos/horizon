@@ -614,7 +614,8 @@ final class TripDetailStore {
     /// Keeps a reservation's cost mirrored into the expense ledger. When `log` is
     /// on and the reservation has a cost, upserts a linked expense (category from
     /// type); otherwise removes any existing linked expense. Idempotent via
-    /// `reservation_id`; the date/place follow the reservation on each edit.
+    /// `reservation_id`; the date follows the reservation on each edit. The booking keeps its
+    /// address: `purchasedFrom` is a store name, never an address.
     func syncReservationExpense(_ r: Reservation, log: Bool, payer: UUID?) async {
         await syncLinkedExpense(matching: { $0.reservationID == r.id },
                                 present: log && (r.costDollars ?? 0) > 0) { e in
@@ -625,7 +626,6 @@ final class TripDetailStore {
             e.spentOn = r.startAt ?? e.spentOn ?? Date()
             if e.paidBy == nil { e.paidBy = payer }
             if e.loggedBy == nil { e.loggedBy = payer }
-            if let addr = r.address?.nilIfBlank { e.purchasedFrom = addr }
         }
     }
 
@@ -876,7 +876,7 @@ final class TripDetailStore {
 
     /// Mirrors an itinerary activity's cost into the expense ledger (category
     /// Activities). Upserts a linked expense when a cost is set, removes it
-    /// otherwise. Idempotent via `activity_id`.
+    /// otherwise. Idempotent via `activity_id`. Never copies the location into `purchasedFrom`.
     func syncActivityExpense(_ activity: ItineraryActivity, onDate date: Date, payer: UUID?) async {
         await syncLinkedExpense(matching: { $0.activityID == activity.id },
                                 present: (activity.costDollars ?? 0) > 0) { e in
@@ -887,7 +887,6 @@ final class TripDetailStore {
             e.spentOn = date
             if e.paidBy == nil { e.paidBy = payer }
             if e.loggedBy == nil { e.loggedBy = payer }
-            if let loc = activity.locationName?.nilIfBlank { e.purchasedFrom = loc }
         }
     }
 
@@ -921,24 +920,125 @@ final class TripDetailStore {
         } catch { return nil }
     }
 
+    /// Saves ONE row. Renaming or reassigning one copy of an "Each person" line takes it out of the
+    /// line, here and on the server; `setPackingLine` edits the whole line.
     @discardableResult
     func savePacking(_ item: PackingItem) async -> Bool {
         // Decided BEFORE the write: only a row that is new gets an Orbit task.
-        let isNew = !packing.contains(where: { $0.id == item.id })
+        let old = packing.first(where: { $0.id == item.id })
+        let isNew = old == nil
+        let item = PackingModel.detachedIfChanged(item, from: old)
         if appliedInDemo({
             if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = item }
             else { packing.append(item) }
         }) { return true }
         do {
-            try await supabase.from("fam_trip_packing").upsert(item).execute()
+            let saved = try await PackingWrites.save([item], upsert: true).first ?? item
             // Optimistic local update — no full trip reload (that took seconds and
             // left the save sheet hanging, inviting duplicate taps).
             noteWrite()
-            if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = item }
-            else { packing.append(item) }
+            if let i = packing.firstIndex(where: { $0.id == item.id }) { packing[i] = saved }
+            else { packing.append(saved) }
             if isNew { requestPackingTasks(for: [item.id]) }
             return true
         } catch { failed("save the packing item", error); return false }
+    }
+
+    /// Adds a NEW item: one Shared row, one person's row, or linked copies for each person, in a
+    /// single insert so half a line can never be left behind.
+    @discardableResult
+    func addPackingLine(item: String, category: String?, quantity: Int = 1, for audience: PackAudience) async -> Bool {
+        let rows = PackingModel.newRows(tripID: tripID, item: item, category: category, quantity: quantity, for: audience)
+        guard !rows.isEmpty else { return false }
+        if appliedInDemo({ packing += rows }) { return true }
+        do {
+            let saved = try await PackingWrites.save(rows)
+            noteWrite()
+            packing += saved
+            requestPackingTasks(for: saved.map(\.id))
+            return true
+        } catch { failed("save the packing item", error); return false }
+    }
+
+    private struct PackingLineParams: Encodable {
+        let ids: [UUID], audience: PackAudience, item: String, category: String?, quantity: Int
+        enum CodingKeys: String, CodingKey { case p_ids, p_scope, p_members, p_item, p_category, p_quantity }
+        // Every parameter is always sent: PostgREST picks the function by the names it receives.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(ids, forKey: .p_ids)
+            try c.encode(audience.scope, forKey: .p_scope)
+            try c.encode(audience.members, forKey: .p_members)
+            try c.encode(item, forKey: .p_item)
+            try c.encode(category, forKey: .p_category)
+            try c.encode(quantity, forKey: .p_quantity)
+        }
+    }
+
+    /// Rewrites a whole line, or merges several rows into one: who packs it, name, category, quantity.
+    /// The server does it in one transaction, Orbit tasks included (`fam_horizon_packing_set`), and
+    /// answers with the line's rows. Needs family migration 20261227190000.
+    @discardableResult
+    func setPackingLine(ids: [UUID], item: String, category: String?, quantity: Int,
+                        for audience: PackAudience) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        if appliedInDemo({
+            packing = PackingModel.settingLine(ids: ids, item: item, category: category, quantity: quantity,
+                                               for: audience, in: packing, tripID: tripID)
+        }) { return true }
+        do {
+            let rows: [PackingItem] = try await supabase
+                .rpc("fam_horizon_packing_set", params: PackingLineParams(
+                    ids: ids, audience: audience, item: item, category: category, quantity: quantity))
+                .execute().value
+            noteWrite()
+            let replaced = PackingModel.lineIDs(containing: ids, in: packing).union(rows.map(\.id))
+            packing = packing.filter { !replaced.contains($0.id) } + rows
+            return true
+        } catch {
+            failed("update the packing item", PackingWrites.isMissingSchema(error) ? PackingLinesUnavailable() : error)
+            return false
+        }
+    }
+
+    /// Moves every copy of a line to a category (nil clears it), in one request.
+    @discardableResult
+    func setLineCategory(ids: [UUID], to category: String?) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        func apply() {
+            for i in packing.indices where ids.contains(packing[i].id) { packing[i].category = category }
+        }
+        if appliedInDemo(apply) { return true }
+        do {
+            let rows: [WrittenRow] = try await supabase.from("fam_trip_packing")
+                .update(["category": category]).in("id", values: ids).select("id").execute().value
+            try WrittenRows.require(rows)
+            noteWrite()
+            apply()
+            return true
+        } catch { failed("update the packing item", error); return false }
+    }
+
+    private struct PackingIDsParams: Encodable { let p_ids: [UUID] }
+
+    /// Deletes these rows (one copy, or every copy of a line) together with their Orbit tasks.
+    @discardableResult
+    func deletePackingLine(ids: [UUID]) async -> Bool {
+        guard !ids.isEmpty else { return false }
+        if appliedInDemo({ packing.removeAll { ids.contains($0.id) } }) { return true }
+        do {
+            do {
+                try await supabase.rpc("fam_horizon_packing_delete", params: PackingIDsParams(p_ids: ids)).execute()
+            } catch where PackingWrites.isMissingSchema(error) {
+                // Before the migration: the rows only, as `deletePacking` does.
+                let rows: [WrittenRow] = try await supabase.from("fam_trip_packing").delete()
+                    .in("id", values: ids).select("id").execute().value
+                try WrittenRows.require(rows)
+            }
+            noteWrite()
+            packing.removeAll { ids.contains($0.id) }
+            return true
+        } catch { failed("delete the packing item", error); return false }
     }
 
     private struct PackingTaskParams: Encodable { let p_ids: [UUID] }
@@ -983,17 +1083,29 @@ final class TripDetailStore {
         packingTaskNotice = text
     }
 
-    /// Optimistic check toggle — flips locally, then persists.
+    private struct PackingCheckParams: Encodable { let p_packing_id: UUID; let p_checked: Bool }
+
+    /// Optimistic check toggle — flips locally, then persists. The server function (live since
+    /// Carousel's) also finishes or reopens the linked Orbit task, so an untick here reaches the
+    /// person's own list. It refuses a repeating task; that row is then patched directly, as before.
     func togglePacking(_ item: PackingItem) async {
         var updated = item
         updated.checked.toggle()
+        // Shown at once; the database stamps the same thing.
+        updated.checkedBy = updated.checked ? currentMember?.id : nil
+        updated.checkedAt = updated.checked ? Date() : nil
         noteWrite()
         if let idx = packing.firstIndex(where: { $0.id == item.id }) { packing[idx] = updated }
         if appliedInDemo() { return }
         do {
-            let rows: [WrittenRow] = try await supabase.from("fam_trip_packing")
-                .update(["checked": updated.checked]).eq("id", value: item.id).select("id").execute().value
-            try WrittenRows.require(rows)
+            do {
+                try await supabase.rpc("fam_carousel_set_packing_checked",
+                                       params: PackingCheckParams(p_packing_id: item.id, p_checked: updated.checked)).execute()
+            } catch let error as PostgrestError where error.message == "recurring_task" {
+                let rows: [WrittenRow] = try await supabase.from("fam_trip_packing")
+                    .update(["checked": updated.checked]).eq("id", value: item.id).select("id").execute().value
+                try WrittenRows.require(rows)
+            }
         } catch {
             // The optimistic flip did not save: put it back unless something newer replaced it.
             if let idx = packing.firstIndex(where: { $0.id == item.id }), packing[idx] == updated { packing[idx] = item }
@@ -1012,23 +1124,16 @@ final class TripDetailStore {
         } catch { failed("delete the packing item", error) }
     }
 
-    /// Applies a template's items to this trip for each member in `memberIDs`,
-    /// skipping items a member already has (case-insensitive name match). Returns
-    /// the number of rows added, or nil when the insert failed.
+    /// Applies a template to this trip: one row per Shared item, a linked copy for each member in
+    /// `memberIDs` per Each person item, skipping what is already on the list (case-insensitive name
+    /// match). Returns the number of rows added, or nil when the insert failed.
     @discardableResult
-    func applyTemplate(items templateItems: [(item: String, category: String?)],
-                       to memberIDs: [UUID]) async -> Int? {
-        guard !templateItems.isEmpty, !memberIDs.isEmpty else { return 0 }
-        var rows: [PackingItem] = []
-        for memberID in memberIDs {
-            let existing = Set(packing.filter { $0.memberID == memberID }.map { $0.item.lowercased() })
-            for t in templateItems where !existing.contains(t.item.lowercased()) {
-                rows.append(PackingItem(tripID: tripID, memberID: memberID, item: t.item, category: t.category))
-            }
-        }
+    func applyTemplate(items templateItems: [PackingTemplateItem], to memberIDs: [UUID]) async -> Int? {
+        let rows = PackingModel.templateRows(templateItems, for: memberIDs, existing: packing, tripID: tripID)
         guard !rows.isEmpty else { return 0 }
+        if appliedInDemo({ packing += rows }) { return rows.count }
         do {
-            try await supabase.from("fam_trip_packing").insert(rows).execute()
+            try await PackingWrites.save(rows)
             requestPackingTasks(for: rows.map(\.id))
             await load(joining: false)
             return rows.count
@@ -1216,10 +1321,7 @@ final class TripDetailStore {
     /// trip — checks/statuses reset. Reservations & expenses are trip-specific and
     /// not copied.
     func copyReusableItems(to newTripID: UUID) async {
-        let newPacking = packing.map {
-            PackingItem(tripID: newTripID, memberID: $0.memberID, item: $0.item,
-                        checked: false, autoSuggested: $0.autoSuggested, category: $0.category)
-        }
+        let newPacking = PackingModel.duplicated(packing, to: newTripID)
         let newShopping = shoppingItems.map {
             Expense(tripID: newTripID, category: $0.category, description: $0.description,
                     amount: $0.amount, status: .notPurchased, tag: $0.tag, link: $0.link,
@@ -1236,7 +1338,7 @@ final class TripDetailStore {
         // the user with no idea why. Surface it instead.
         do {
             if !newPacking.isEmpty {
-                try await supabase.from("fam_trip_packing").insert(newPacking).execute()
+                try await PackingWrites.save(newPacking)
                 requestPackingTasks(for: newPacking.map(\.id), notify: false)
             }
             if !newShopping.isEmpty { try await supabase.from("fam_trip_expenses").insert(newShopping).execute() }

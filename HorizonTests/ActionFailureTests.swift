@@ -111,7 +111,7 @@ final class ActionFailureTests: XCTestCase {
     func testApplyingATemplateReportsFailureAsNil() async {
         let store = TripDetailStore(tripID: trip)
         rejectAll()
-        let added = await store.applyTemplate(items: [(item: "Socks", category: nil)], to: [UUID()])
+        let added = await store.applyTemplate(items: [PackingTemplateItem(templateID: UUID(), item: "Socks")], to: [UUID()])
         XCTAssertNil(added)
         XCTAssertFalse(shown.isEmpty)
     }

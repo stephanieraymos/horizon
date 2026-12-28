@@ -101,11 +101,11 @@ struct BookingDetailView: View {
         if let c = facts.confirmation { out.append(Field(label: "Confirmation", value: c, copyable: true)) }
         if let s = reservation.startAt {
             out.append(Field(label: reservation.type.startLabel,
-                             value: s.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())))
+                             value: BookingTime.text(s, weekday: true)))
         }
         if let e = reservation.endAt {
             out.append(Field(label: reservation.type.endLabel,
-                             value: e.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())))
+                             value: BookingTime.text(e, weekday: true)))
         }
         if let a = facts.address { out.append(Field(label: "Address", value: a, copyable: true)) }
         if let c = facts.cost { out.append(Field(label: "Cost", value: c)) }

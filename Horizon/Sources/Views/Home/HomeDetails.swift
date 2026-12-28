@@ -208,7 +208,7 @@ struct HomeTripModeSection: View {
                                             .font(.body.weight(.semibold)).foregroundStyle(FamilyPalette.ink)
                                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                                             .multilineTextAlignment(.leading)
-                                        if let at = r.startAt {
+                                        if let at = r.startAt, BookingTime.hasTime(at) {
                                             Text(at.formatted(.dateTime.hour().minute()))
                                                 .font(.subheadline).foregroundStyle(.secondary)
                                                 .lineLimit(1).minimumScaleFactor(0.6)

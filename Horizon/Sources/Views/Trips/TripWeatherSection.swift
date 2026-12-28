@@ -24,18 +24,7 @@ struct TripWeatherSection: View {
     /// How long a cached forecast is trusted before re-fetching.
     private let cacheTTL: TimeInterval = 6 * 3600
 
-    /// Resolved forecast location: exact coordinates when a place has them, else
-    /// a query string (place address/name, else destination text).
-    private var target: (name: String, lat: Double?, lon: Double?, query: String)? {
-        if let place {
-            let query = place.address?.nilIfBlank ?? place.name
-            return (place.name, place.latitude, place.longitude, query)
-        }
-        if let d = destinationName?.nilIfBlank {
-            return (d, nil, nil, d)
-        }
-        return nil
-    }
+    private var target: WeatherTarget? { .of(place: place, destinationName: destinationName) }
 
     var body: some View {
         if let target, let depart = departDate {
@@ -46,7 +35,7 @@ struct TripWeatherSection: View {
             .padding(Theme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .horizonCard()
-            .task(id: "\(target.query)|\(target.lat ?? 0)|\(depart.timeIntervalSince1970)|\(returnDate?.timeIntervalSince1970 ?? 0)") {
+            .task(id: "\(target.query)|\(target.latitude ?? 0)|\(depart.timeIntervalSince1970)|\(returnDate?.timeIntervalSince1970 ?? 0)") {
                 await load(target: target, depart: depart)
             }
         }
@@ -95,7 +84,7 @@ struct TripWeatherSection: View {
         .background(DataKind.weather.tint, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
     }
 
-    private func load(target: (name: String, lat: Double?, lon: Double?, query: String), depart: Date) async {
+    private func load(target: WeatherTarget, depart: Date) async {
         phase = .loading
         days = []
         // Day window on civil-day ordinals (OverviewModel), never a Date comparison or max/min.
@@ -108,8 +97,7 @@ struct TripWeatherSection: View {
 
         let start = window.start
         let end = window.end
-        let locID = target.lat.map { "\($0),\(target.lon ?? 0)" } ?? target.query.lowercased()
-        let key = cacheKey(locID: locID, start: start, end: end)
+        let key = target.cacheKey(start: start, end: end)
 
         // Fresh cache for the same location + range? Use it, no network.
         if let cache = trip.weatherCache, cache.key == key,
@@ -121,7 +109,7 @@ struct TripWeatherSection: View {
         }
 
         // Prefer exact coordinates; otherwise geocode the clean query string.
-        var lat = target.lat, lon = target.lon, name = target.name
+        var lat = target.latitude, lon = target.longitude, name = target.name
         if lat == nil {
             let geo = await WeatherService.geocode(target.query)
             // If this task was superseded (e.g. places finished loading and the
@@ -144,10 +132,5 @@ struct TripWeatherSection: View {
             let cache = WeatherCache(key: key, resolvedName: name, fetchedAt: Date(), from: result)
             await trips.saveWeatherCache(tripID: trip.id, cache: cache)
         }
-    }
-
-    private func cacheKey(locID: String, start: Date, end: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
-        return "\(locID)|\(f.string(from: start))|\(f.string(from: end))"
     }
 }

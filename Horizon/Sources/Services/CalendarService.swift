@@ -38,8 +38,10 @@ enum CalendarService {
         let event = EKEvent(eventStore: store)
         event.title = reservation.title.isEmpty ? reservation.type.label : reservation.title
         event.startDate = start
+        // No time on either end is an all-day event, not one at midnight.
+        event.isAllDay = !BookingTime.hasTime(start) && !(reservation.endAt.map { BookingTime.hasTime($0) } ?? false)
         // Default to a 1-hour block when there's no explicit end.
-        event.endDate = reservation.endAt ?? start.addingTimeInterval(3600)
+        event.endDate = reservation.endAt ?? (event.isAllDay ? start : start.addingTimeInterval(3600))
         event.location = reservation.address?.nilIfBlank
 
         var noteLines: [String] = []

@@ -223,7 +223,8 @@ struct TripDetailView: View {
                                            tripStart: current.departDate, tripEnd: current.returnDate))
             TodayCard(
                 date: now, rows: rows,
-                weather: DayWeather.day(for: now, cache: current.weatherCache, now: now),
+                weather: DayWeather.day(for: now, cache: current.weatherCache, target: weatherTarget,
+                                        depart: current.departDate, return: current.returnDate, now: now),
                 toggle: { row in Task { await detail.setActivityDone(id: row.activity.id, done: nil) } },
                 edit: { row in
                     editingActivity = ItineraryEditContext(activity: row.activity, fromDayID: row.entry.dayID, date: now)
@@ -1030,7 +1031,7 @@ startTime: current.startTime,
     // MARK: Itinerary
 
     private var itinerarySection: some View {
-        ItinerarySection(store: detail, trip: current) { editingActivity = $0 }
+        ItinerarySection(store: detail, trip: current, weatherTarget: weatherTarget) { editingActivity = $0 }
     }
 
     private var notesSection: some View {
@@ -1087,6 +1088,10 @@ startTime: current.startTime,
 
     private var destinationName: String? {
         trips.destination(for: current)?.name ?? current.destination?.nilIfBlank
+    }
+
+    private var weatherTarget: WeatherTarget? {
+        .of(place: weatherPlace, destinationName: destinationName)
     }
 
     /// Everything with a location, for one combined trip map: reservations +

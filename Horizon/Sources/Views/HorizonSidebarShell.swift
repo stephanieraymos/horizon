@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The regular x regular shell (iPad, Mac, the iPhone Duo's inner display): a
+/// The regular x regular shell (iPad, Mac; never the iPhone Duo): a
 /// sidebar listing every tab plus Settings, with the chosen tab in the detail
 /// column. A `NavigationSplitView` over a plain `List`, deliberately not a
 /// `TabView` (see `MainTabView.usesSidebar`).
@@ -78,6 +78,7 @@ struct HorizonSidebarShell: View {
                     }
                 }
         }
+        .environment(\.inSidebarShell, true)
         // Presented here (not by Home) so the Notes row works from every tab; Home skips its own
         // sheet in this shell so two presenters never share the flag.
         .sheet(isPresented: Binding(get: { continuity.showsNotes },

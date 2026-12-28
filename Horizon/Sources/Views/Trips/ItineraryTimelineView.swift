@@ -254,13 +254,15 @@ struct ItineraryMoveTarget: Identifiable {
 struct ItinerarySection: View {
     let store: TripDetailStore
     let trip: Trip
+    /// Which forecast the day chips may show.
+    let weatherTarget: WeatherTarget?
     /// Opens the activity editor (owned by `TripDetailView`, fold safe).
     let edit: (ItineraryEditContext) -> Void
 
     @State private var deleting: ItineraryRow?
 
-    init(store: TripDetailStore, trip: Trip, edit: @escaping (ItineraryEditContext) -> Void) {
-        self.store = store; self.trip = trip; self.edit = edit
+    init(store: TripDetailStore, trip: Trip, weatherTarget: WeatherTarget?, edit: @escaping (ItineraryEditContext) -> Void) {
+        self.store = store; self.trip = trip; self.weatherTarget = weatherTarget; self.edit = edit
     }
 
     private var plans: [ItineraryDayPlan] {
@@ -293,7 +295,8 @@ struct ItinerarySection: View {
                                                                   existing: existing, excluding: plan.date)
                             .map { ItineraryMoveTarget(date: $0, label: targetLabel($0)) },
                         actions: actions,
-                        weather: DayWeather.day(for: plan.date, cache: trip.weatherCache, now: Date()))
+                        weather: DayWeather.day(for: plan.date, cache: trip.weatherCache, target: weatherTarget,
+                                                depart: trip.departDate, return: trip.returnDate, now: Date()))
                 }
             }
         }

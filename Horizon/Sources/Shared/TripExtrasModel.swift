@@ -166,14 +166,48 @@ struct TripToolTile: Identifiable, Equatable {
 
 // MARK: - Day weather
 
+/// Where a plan's forecast is for, and the key its cached copy is filed under.
+struct WeatherTarget: Equatable {
+    var name: String
+    var latitude: Double?
+    var longitude: Double?
+    /// Geocoded when there are no coordinates.
+    var query: String
+
+    /// The linked place when there is one, else the destination text; nil with neither.
+    static func of(place: Place?, destinationName: String?) -> WeatherTarget? {
+        if let place {
+            return WeatherTarget(name: place.name, latitude: place.latitude, longitude: place.longitude,
+                                 query: place.address?.nilIfBlank ?? place.name)
+        }
+        guard let d = destinationName?.nilIfBlank else { return nil }
+        return WeatherTarget(name: d, query: d)
+    }
+
+    func cacheKey(start: Date, end: Date, calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = calendar.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        let loc = latitude.map { "\($0),\(longitude ?? 0)" } ?? query.lowercased()
+        return "\(loc)|\(f.string(from: start))|\(f.string(from: end))"
+    }
+}
+
 enum DayWeather {
     /// A forecast for today or later is trusted this long.
     static let maxForecastAge: TimeInterval = 24 * 3600
 
     /// The weather for one day from the trip's cached forecast (no request). nil when the cache
-    /// does not cover the day, or only holds a forecast too old to show.
-    static func day(for date: Date, cache: WeatherCache?, now: Date, calendar: Calendar = .current) -> DailyWeather? {
-        guard let cache else { return nil }
+    /// does not cover the day, only holds a forecast too old to show, or was fetched for another
+    /// destination or other dates.
+    static func day(for date: Date, cache: WeatherCache?, target: WeatherTarget?, depart: Date?, return ret: Date?,
+                    now: Date, calendar: Calendar = .current) -> DailyWeather? {
+        guard let cache, let target, let depart else { return nil }
+        // The window as of the fetch, so a new day alone does not blank a forecast still in date.
+        let window = OverviewModel.weatherWindow(depart: depart, return: ret, now: cache.fetchedAt,
+                                                 windowDays: WeatherService.forecastWindowDays, calendar: calendar)
+        guard cache.key == target.cacheKey(start: window.start, end: window.end, calendar: calendar) else { return nil }
         let key = ItineraryDisplay.key(of: date, calendar: calendar)
         guard let found = cache.daily.first(where: { ItineraryDisplay.key(of: $0.date, calendar: calendar) == key })
         else { return nil }

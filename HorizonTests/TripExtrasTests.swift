@@ -97,20 +97,44 @@ final class TripExtrasTests: XCTestCase {
 
     // MARK: day weather
 
-    private func cache(fetched: Date) -> WeatherCache {
-        WeatherCache(key: "k", resolvedName: "x", fetchedAt: fetched, from: [
+    private let tahoe = WeatherTarget(name: "Tahoe", query: "Tahoe")
+
+    private func cache(fetched: Date, target: WeatherTarget? = nil, depart: Date? = nil) -> WeatherCache {
+        let window = OverviewModel.weatherWindow(depart: depart ?? day(10), return: day(11), now: fetched,
+                                                 windowDays: WeatherService.forecastWindowDays)
+        let key = (target ?? tahoe).cacheKey(start: window.start, end: window.end)
+        return WeatherCache(key: key, resolvedName: "x", fetchedAt: fetched, from: [
             DailyWeather(date: day(10), tempMax: 70, tempMin: 50, precipProbability: nil, code: 0),
             DailyWeather(date: day(11), tempMax: 71, tempMin: 51, precipProbability: nil, code: 3),
         ])
     }
 
+    private func weather(_ date: Date, _ cache: WeatherCache?, now: Date,
+                         target: WeatherTarget? = nil, depart: Date? = nil) -> DailyWeather? {
+        DayWeather.day(for: date, cache: cache, target: target ?? tahoe,
+                       depart: depart ?? day(10), return: day(11), now: now)
+    }
+
     func testDayWeather() {
         let now = day(10, hour: 9)
-        XCTAssertEqual(DayWeather.day(for: day(11), cache: cache(fetched: day(10, hour: 8)), now: now)?.tempMax, 71)
-        XCTAssertNil(DayWeather.day(for: day(12), cache: cache(fetched: day(10, hour: 8)), now: now), "not covered")
-        XCTAssertNil(DayWeather.day(for: day(11), cache: nil, now: now))
-        XCTAssertNil(DayWeather.day(for: day(11), cache: cache(fetched: day(8)), now: now), "stale forecast")
-        XCTAssertNil(DayWeather.day(for: day(10), cache: cache(fetched: day(8)), now: day(12)), "old forecast of a past day")
-        XCTAssertNotNil(DayWeather.day(for: day(10), cache: cache(fetched: day(20)), now: day(25)), "history")
+        XCTAssertEqual(weather(day(11), cache(fetched: day(10, hour: 8)), now: now)?.tempMax, 71)
+        XCTAssertNil(weather(day(12), cache(fetched: day(10, hour: 8)), now: now), "not covered")
+        XCTAssertNil(weather(day(11), nil, now: now))
+        XCTAssertNil(weather(day(11), cache(fetched: day(8)), now: now), "stale forecast")
+        XCTAssertNil(weather(day(10), cache(fetched: day(8)), now: day(12)), "old forecast of a past day")
+        XCTAssertNotNil(weather(day(10), cache(fetched: day(20)), now: day(25)), "history")
     }
+
+    func testDayWeatherIgnoresAnotherDestinationOrDates() {
+        let cached = cache(fetched: day(10, hour: 8))
+        let now = day(10, hour: 9)
+        XCTAssertNil(weather(day(11), cached, now: now, target: WeatherTarget(name: "Maui", query: "Maui")))
+        XCTAssertNil(weather(day(11), cached, now: now, depart: day(11)), "dates moved")
+        XCTAssertNil(DayWeather.day(for: day(11), cache: cached, target: nil, depart: day(10), return: day(11), now: now))
+    }
+
+    func testDayWeatherSurvivesMidnight() {
+        XCTAssertNotNil(weather(day(11), cache(fetched: day(10, hour: 20)), now: day(11, hour: 8)))
+    }
+
 }

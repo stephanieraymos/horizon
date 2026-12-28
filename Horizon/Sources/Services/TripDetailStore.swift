@@ -1149,6 +1149,8 @@ final class TripDetailStore {
                     .update(["checked": updated.checked]).eq("id", value: item.id).select("id").execute().value
                 try WrittenRows.require(rows)
             }
+            // Again: a load that started while the request was in flight may hold the old tick.
+            noteWrite()
         } catch {
             // The optimistic flip did not save: put it back unless something newer replaced it.
             if let idx = packing.firstIndex(where: { $0.id == item.id }), packing[idx] == updated { packing[idx] = item }

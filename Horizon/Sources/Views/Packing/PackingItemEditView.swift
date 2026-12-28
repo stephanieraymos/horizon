@@ -29,6 +29,7 @@ struct PackingItemEditView: View {
     @State private var pendingIcon = "shippingbox"
     @State private var showIconPicker = false
     @State private var isSaving = false
+    @State private var confirmingRemoval = false
 
     /// Who an Each person item can go to: the trip's travellers (never the whole family) and anyone
     /// already on the line.
@@ -55,6 +56,14 @@ struct PackingItemEditView: View {
     }
 
     private var name: String { item.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// How many people's lists lose the item when several copies become Shared or One person.
+    private var removedLists: Int {
+        guard let audience, who != .each else { return 0 }
+        let copies = merging?.items ?? (line?.kind == .each ? line?.items : nil) ?? []
+        guard copies.count > 1 else { return 0 }
+        return Set(copies.compactMap(\.memberID)).subtracting(audience.members).count
+    }
 
     var body: some View {
         NavigationStack {
@@ -93,12 +102,19 @@ struct PackingItemEditView: View {
                     if isSaving {
                         ProgressView()
                     } else {
-                        Button("Save") { Task { await save() } }
+                        Button("Save") {
+                            if removedLists > 0 { confirmingRemoval = true } else { Task { await save() } }
+                        }
                             .disabled(name.isEmpty || audience == nil)
                     }
                 }
             }
             .interactiveDismissDisabled(isSaving)
+            .alert("This removes it from \(removedLists) \(removedLists == 1 ? "list" : "lists").",
+                   isPresented: $confirmingRemoval) {
+                Button("Save", role: .destructive) { Task { await save() } }
+                Button("Cancel", role: .cancel) {}
+            }
             .onAppear(perform: seed)
             .sheet(isPresented: $showIconPicker) {
                 IconPicker(current: pendingIcon) { icon in

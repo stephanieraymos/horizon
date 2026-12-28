@@ -2,7 +2,7 @@ import Foundation
 import Supabase
 
 /// Packing inserts that also work on a database without the quantity / pack_group / scope columns
-/// (family migration 20261227190000: not applied yet, or rolled back). PostgREST refuses the whole write
+/// (family migration 20261227190000, applied as live version 20261228070859; only if it is rolled back). PostgREST refuses the whole write
 /// there before touching a row (PGRST204), so the same rows are sent again without the new columns: the
 /// items are saved as separate one-person or Shared rows, exactly as before the migration. A quantity
 /// above 1 is never dropped silently: that write fails instead.

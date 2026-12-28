@@ -233,8 +233,8 @@ second task, and Orbit's mirror insert then collides. The sweep adopts Orbit's t
 
 ## Packing lines: Shared / Each person / one person (2026-12-27)
 
-**PENDING: `20261227190000_horizon_packing_each_quantity` (and `20261227191000`, covers readable by the family) are
-written and probed, not applied.** Probe: `supabase/tests/packing_each_probe.sql`; rollbacks in `supabase/migrations/_rollback/`.
+`20261227190000_horizon_packing_each_quantity` (live version `20261228070859`) and `20261227191000`, covers
+readable by the family (live version `20261228070912`), ARE applied. Probe: `supabase/tests/packing_each_probe.sql`; rollbacks in `supabase/migrations/_rollback/`.
 - One row per person stays the model. `pack_group` links the copies of an Each person item; `member_id` null with no
   group is Shared. Use `PackingModel.lines`, never a name match.
 - **Quantity and `pack_group` are always encoded** (explicit null group); **`checked_by` / `checked_at` never** (the

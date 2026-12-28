@@ -18,6 +18,50 @@ enum DemoMode {
     /// "Yosemite" (finished, with things left over). Ids are new each launch, so kept at seed.
     @MainActor private static var oneDayTripID: UUID?
     @MainActor private static var finishedTripID: UUID?
+    /// "Tahoe weekend", where Alex joined after the list was made.
+    @MainActor private static var tahoeTripID: UUID?
+    /// The seeded people by name, for packing rows.
+    @MainActor private static var people: [String: UUID] = [:]
+
+    /// `-HorizonDemoRole child`: the packing-only app as Oliver, on one trip; `child-trips`: on several.
+    enum ChildRole: String { case child, childTrips = "child-trips" }
+    static func parseChildRole(_ args: [String]) -> ChildRole? {
+        value(after: "-HorizonDemoRole", in: args).flatMap { ChildRole(rawValue: $0.lowercased()) }
+    }
+    static var childRole: ChildRole? { parseChildRole(ProcessInfo.processInfo.arguments) }
+
+    @MainActor
+    static func seedTemplates(_ store: PackingTemplatesStore, family: FamilyStore) {
+        guard let familyID = family.familyID else { return }
+        let beach = PackingTemplate(familyID: familyID, name: "Beach", icon: "sun.max")
+        store.replaceForDemo([beach], items: [
+            PackingTemplateItem(templateID: beach.id, item: "Beach umbrella", category: "Gear", sort: 0, scope: .shared),
+            PackingTemplateItem(templateID: beach.id, item: "Towels", category: "Gear", sort: 1, quantity: 2),
+            PackingTemplateItem(templateID: beach.id, item: "Sun hat", category: "Clothes", sort: 2),
+        ])
+    }
+
+    /// What `fam_horizon_my_packing*` would answer Oliver, from the same rows the full app shows.
+    @MainActor
+    static func seedMyPacking(_ store: MyPackingStore, trips: TripsStore) {
+        guard let role = childRole, state != .empty else { store.replaceForDemo([], items: [:]); return }
+        let me = people["Oliver"]
+        var rows: [MyPackingTrip] = [], items: [UUID: [MyPackingItem]] = [:]
+        for t in trips.trips where t.kind.isTravel && !t.isPast && t.departDate != nil {
+            guard role == .childTrips || (t.travelers ?? []).contains("Oliver") else { continue }
+            let packing = (detailSnapshot(tripID: t.id).packing ?? []).map { p in
+                MyPackingItem(id: p.id, item: p.item, category: p.category, icon: trips.icon(forCategory: p.category),
+                              quantity: p.quantity, memberID: p.memberID,
+                              memberName: people.first { $0.value == p.memberID }?.key, memberAvatar: nil,
+                              checked: p.checked, isMine: p.memberID != nil && p.memberID == me)
+            }
+            guard !packing.isEmpty else { continue }
+            items[t.id] = packing
+            rows.append(MyPackingTrip(id: t.id, name: t.name, departDate: t.departDate, returnDate: t.returnDate,
+                                      coverPhotoURL: t.coverPhotoURL, mineTotal: 0, minePacked: 0))
+        }
+        store.replaceForDemo(rows, items: items)
+    }
 
     /// Alex's passport runs out within six months of Maui and Tahoe, so the passport check shows.
     @MainActor
@@ -124,6 +168,10 @@ enum DemoMode {
                          birthday: born(nextBirthdayIn: 45, turning: 72), householdType: "extended"),
         ]
 
+        people = Dictionary(uniqueKeysWithValues: family.members.map { ($0.name, $0.id) })
+        trips.packingCategories = [("Clothes", "tshirt"), ("Gear", "backpack"), ("Health", "cross.case"), ("Tech", "bolt")]
+            .enumerated().map { PackingCategoryItem(familyID: familyID, name: $1.0, icon: $1.1, sort: $0) }
+
         var maui = Trip(familyID: familyID, name: "Maui", kind: .trip, destination: "Kaanapali, Maui",
                         departDate: day(12), returnDate: day(19),
                         travelers: ["Stephanie", "Alex", "Oliver"],
@@ -182,6 +230,7 @@ enum DemoMode {
         ]
 
         oneDayTripID = trips.trips.first { $0.name == "Sunday at the lake" }?.id
+        tahoeTripID = trips.trips.first { $0.name == "Tahoe weekend" }?.id
         finishedTripID = trips.trips.first { $0.name == "Yosemite" }?.id
 
         // Trip Mode waits on trips, family and its own store; seeded data is loaded data.
@@ -328,6 +377,25 @@ enum DemoMode {
         func pack(_ n: UInt8, _ item: String, _ checked: Bool) -> PackingItem {
             PackingItem(id: stable(n), tripID: tripID, memberID: nil, item: item, checked: checked)
         }
+        /// One item for each person, linked; `ticked` names who has packed theirs (Oliver ticks his own).
+        func each(_ n: UInt8, _ item: String, _ category: String, quantity: Int = 1, _ names: [String],
+                  ticked: [String] = []) -> [PackingItem] {
+            names.enumerated().map { i, name in
+                let done = ticked.contains(name)
+                return PackingItem(id: stable(n + UInt8(i)), tripID: tripID, memberID: people[name], item: item,
+                                   checked: done, category: category, quantity: quantity, packGroup: stable(n + 10),
+                                   checkedBy: done ? people[name] : nil,
+                                   checkedAt: done ? cal.date(byAdding: .minute, value: -Int(n), to: Date()) : nil)
+            }
+        }
+        func own(_ n: UInt8, _ item: String, _ category: String, _ name: String, checked: Bool = false) -> PackingItem {
+            PackingItem(id: stable(n), tripID: tripID, memberID: people[name], item: item, checked: checked, category: category,
+                        checkedBy: checked ? people[name] : nil, checkedAt: checked ? Date().addingTimeInterval(-86_400) : nil)
+        }
+        func shared(_ n: UInt8, _ item: String, _ category: String?, quantity: Int = 1, checked: Bool = false) -> PackingItem {
+            PackingItem(id: stable(n), tripID: tripID, memberID: nil, item: item, checked: checked, category: category,
+                        quantity: quantity)
+        }
         // One day: tickets only, so the other tools are offered under "Add to this plan".
         if tripID == oneDayTripID {
             let tickets = Reservation(id: stable(41), familyID: familyID, tripID: tripID, type: .event,
@@ -425,10 +493,24 @@ enum DemoMode {
                      dueDate: cal.date(byAdding: .day, value: 3, to: today), sort: 1),
             TripTodo(tripID: tripID, familyID: familyID, title: "Charge the camera", sort: 2),
         ]
+        // Packing: every kind of line, two ticked by Oliver himself, and a name typed separately for two
+        // people (the tidy card). On Tahoe Alex has none of the Each person items yet (the join card).
+        var packing = [shared(61, "Sunscreen", "Health", quantity: 2, checked: true), shared(62, "First-aid kit", "Health"),
+                       shared(63, "Life jackets", "Gear", quantity: 3), own(64, "Camera", "Tech", "Stephanie")]
+        if tripID == tahoeTripID {
+            packing += each(100, "Outfits", "Clothes", quantity: 3, ["Stephanie"], ticked: ["Stephanie"])
+                + each(120, "Hiking boots", "Gear", ["Stephanie"])
+        } else {
+            let all = ["Stephanie", "Alex", "Oliver"]
+            packing += each(100, "Outfits", "Clothes", quantity: 4, all, ticked: ["Stephanie", "Oliver"])
+                + each(120, "Swimsuit", "Clothes", all, ticked: ["Alex"])
+                + each(140, "Water bottle", "Gear", all)
+                + [own(65, "Inhaler", "Health", "Oliver", checked: true), own(66, "Stuffed bear", "Gear", "Oliver"),
+                   own(67, "Phone charger", "Tech", "Stephanie"), own(68, "Phone charger", "Tech", "Alex")]
+        }
         return TripDetailStore.LoadSnapshot(
             reservations: reservations, itinerary: itinerary,
-            packing: [pack(61, "Swimsuits", true), pack(62, "Sunscreen", true), pack(63, "Life jackets", false),
-                      pack(64, "Hiking boots", false)],
+            packing: packing,
             documents: photos,
             todos: todos, tripPlaces: [], links: [], expenses: ([covered, uncovered, excluded, coffee], []),
             bankMarks: bankLinks, pairDismissals: [])

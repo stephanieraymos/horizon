@@ -7,6 +7,7 @@ private struct PackingAddContext: Identifiable {
     let id = UUID()
     var person: UUID?
     var category: String?
+    var each = false
 }
 
 /// A secondary bucket inside a primary group (e.g. "Bathroom" under a person).
@@ -16,7 +17,7 @@ private struct PackSubGroup: Identifiable {
     var id: String { title ?? "" }
     let title: String?
     let icon: String?
-    let items: [PackingItem]
+    let lines: [PackLine]
 }
 
 private struct PackPrimaryGroup: Identifiable {
@@ -24,11 +25,11 @@ private struct PackPrimaryGroup: Identifiable {
     let title: String
     let icon: String
     let subgroups: [PackSubGroup]
-    var allItems: [PackingItem] { subgroups.flatMap(\.items) }
+    var lines: [PackLine] { subgroups.flatMap(\.lines) }
 }
 
 /// Full-page packing list: filter by person and category, grouped, with per-item
-/// editing (each item is assigned to a traveler on the trip).
+/// editing (an item is Shared, on each person's list, or one person's).
 struct PackingListView: View {
     let store: TripDetailStore
     let trip: Trip
@@ -45,7 +46,9 @@ struct PackingListView: View {
     @State private var showSaveTemplate = false
     @State private var showManageCategories = false
     @State private var dropTargetTitle: String?
-    @State private var deletingItem: PackingItem?
+    @State private var deleting: PackingDeleteTarget?
+    /// A copy of an Each person line she tried to hand to someone else.
+    @State private var refusedMove: PackingItem?
     // Per-trip: the bottom "Packed" section starts collapsed but remembers if you
     // expand it.
     @AppStorage private var packedExpanded: Bool
@@ -59,22 +62,46 @@ struct PackingListView: View {
 
     enum Grouping: String, CaseIterable { case person = "Person", category = "Category" }
 
+    /// By category an Each person line is one row with a chip per person. By person, or filtered to one
+    /// person, every copy is its own row with a normal checkbox.
+    private var showsLines: Bool { grouping == .category && personFilter == nil }
+
+    // MARK: Moves
+
+    private func perform(_ move: PackingModel.Move, of item: PackingItem) async {
+        switch move {
+        case .none: break
+        case .refused: refusedMove = item
+        case .line(let ids, let category): await store.setLineCategory(ids: ids, to: category)
+        case .row(let row): await store.savePacking(row)
+        }
+    }
+
+    private func move(_ item: PackingItem, member: PackingModel.Change<UUID?> = .keep,
+                      category: PackingModel.Change<String?> = .keep) async {
+        await perform(PackingModel.move(item, member: member, category: category, in: store.packing), of: item)
+    }
+
+    private func dragged(_ ids: [String]) -> [PackingItem] {
+        ids.compactMap { id in store.packing.first { $0.id.uuidString == id } }
+    }
+
+    /// The person a drop next to this row means. A whole Each person line stands for nobody in particular.
+    private func member(of line: PackLine?) -> PackingModel.Change<UUID?> {
+        guard let line, !(showsLines && line.kind == .each) else { return .keep }
+        return .set(line.items[0].memberID)
+    }
+
+    private func category(titled title: String?) -> PackingModel.Change<String?> {
+        .set(title == PackingModel.other ? nil : title)
+    }
+
     /// Reassign dragged items to a primary group — sets the person (Person
     /// grouping) or category (Category grouping) to match the drop target.
     private func moveItems(_ ids: [String], toPrimary group: PackPrimaryGroup) async {
-        let targetPerson = group.allItems.first?.memberID
-        for id in ids {
-            guard let item = store.packing.first(where: { $0.id.uuidString == id }) else { continue }
-            var updated = item
-            if grouping == .person {
-                guard updated.memberID != targetPerson else { continue }
-                updated.memberID = targetPerson
-            } else {
-                let target = group.title == "Other" ? nil : group.title
-                guard (updated.category?.nilIfBlank ?? "Other") != group.title else { continue }
-                updated.category = target
-            }
-            await store.savePacking(updated)
+        for item in dragged(ids) {
+            if grouping == .person { await move(item, member: member(of: group.lines.first)) }
+            else { await move(item, category: category(titled: group.title)) }
         }
     }
 
@@ -87,52 +114,26 @@ struct PackingListView: View {
         return out.sorted { subGroupBefore($0, $1) }
     }
 
-    private func setCategory(_ item: PackingItem, _ c: String) async {
-        var u = item; u.category = (c == "Other") ? nil : c
-        await store.savePacking(u)
-    }
-
-    private func setPerson(_ item: PackingItem, _ id: UUID?) async {
-        var u = item; u.memberID = id
-        await store.savePacking(u)
-    }
-
     /// Drop an item's card directly onto another item — it adopts that item's
     /// bucket(s). This makes the whole sub-group a drop target, since the thin
     /// sub-header alone is fiddly to hit.
-    private func moveItems(_ ids: [String], ontoItemLike target: PackingItem) async {
-        for id in ids where id != target.id.uuidString {
-            guard let item = store.packing.first(where: { $0.id.uuidString == id }) else { continue }
-            var updated = item
-            if grouping == .person {
-                updated.memberID = target.memberID
-                if activeSub != nil { updated.category = target.category }
-            } else {
-                updated.category = target.category
-                if activeSub != nil { updated.memberID = target.memberID }
-            }
-            // Skip a no-op drop (onto a sibling already in the same bucket).
-            guard updated.memberID != item.memberID || updated.category != item.category else { continue }
-            await store.savePacking(updated)
+    private func moveItems(_ ids: [String], ontoItemLike target: PackLine) async {
+        let sub = activeSub != nil
+        for item in dragged(ids) where !target.items.contains(where: { $0.id == item.id }) {
+            await move(item, member: grouping == .person || sub ? member(of: target) : .keep,
+                       category: grouping == .category || sub ? .set(target.category) : .keep)
         }
     }
 
     /// Drop onto a sub-header — place the item in BOTH the primary group and the
     /// sub-group it was dropped into (person + category).
     private func moveItems(_ ids: [String], into group: PackPrimaryGroup, sub: PackSubGroup) async {
-        let primaryPerson = group.allItems.first?.memberID
-        let subPerson = sub.items.first?.memberID
-        for id in ids {
-            guard let item = store.packing.first(where: { $0.id.uuidString == id }) else { continue }
-            var updated = item
+        for item in dragged(ids) {
             if grouping == .person {
-                updated.memberID = primaryPerson
-                updated.category = (sub.title == "Other") ? nil : sub.title
+                await move(item, member: member(of: group.lines.first), category: category(titled: sub.title))
             } else {
-                updated.category = (group.title == "Other") ? nil : group.title
-                updated.memberID = subPerson
+                await move(item, member: member(of: sub.lines.first), category: category(titled: group.title))
             }
-            await store.savePacking(updated)
         }
     }
 
@@ -146,8 +147,6 @@ struct PackingListView: View {
         let ids = Set(store.packing.compactMap(\.memberID))
         return travelerMembers.filter { ids.contains($0.id) }
     }
-    /// Whether any item is shared (no person).
-    private var hasSharedItems: Bool { store.packing.contains { $0.memberID == nil } }
     private var categoriesPresent: [String] {
         var seen = Set<String>(); var out: [String] = []
         for p in store.packing {
@@ -157,34 +156,35 @@ struct PackingListView: View {
         return out.sorted()
     }
 
-    private var filtered: [PackingItem] {
-        store.packing.filter { item in
-            (personFilter == nil || item.memberID == personFilter) &&
-            (categoryFilter == nil || (item.category?.nilIfBlank ?? "Other").caseInsensitiveCompare(categoryFilter!) == .orderedSame)
-        }
+    /// The rows: whole lines where `showsLines`, else one per item.
+    private var filtered: [PackLine] {
+        let items = store.packing.filter { personFilter == nil || $0.memberID == personFilter }
+        let rows = showsLines ? PackingModel.lines(items) : items.compactMap { PackLine(id: $0.id, items: [$0]) }
+        guard let categoryFilter else { return rows }
+        return rows.filter { ($0.category ?? "Other").caseInsensitiveCompare(categoryFilter) == .orderedSame }
     }
 
-    private var progress: PackingModel.Counts { PackingModel.counts(filtered) }
+    private var progress: PackingModel.Counts { PackingModel.counts(filtered.flatMap(\.items)) }
 
-    /// Still-to-pack items (drive the normal grouped list).
-    private var unpackedItems: [PackingItem] { filtered.filter { !$0.checked } }
-    /// Packed items (collected in the collapsed bottom section).
-    private var packedItems: [PackingItem] { filtered.filter(\.checked) }
+    /// Rows with something left to pack (drive the normal grouped list).
+    private var unpackedRows: [PackLine] { filtered.filter { !$0.counts.isComplete } }
+    /// Packed rows (collected in the collapsed bottom section).
+    private var packedRows: [PackLine] { filtered.filter(\.counts.isComplete) }
 
     /// The "other" dimension used to sort within the Packed sub-groups.
     private var otherDimension: Grouping { grouping == .person ? .category : .person }
 
     /// Packed items grouped by the primary group-by, each sub-group's items sorted
     /// by the other dimension, then alphabetically.
-    private var packedGroups: [(title: String, items: [PackingItem])] {
-        Dictionary(grouping: packedItems, by: { title(for: grouping, item: $0) })
-            .map { (title: $0.key, items: $0.value.sorted { a, b in
-                let ta = title(for: otherDimension, item: a)
-                let tb = title(for: otherDimension, item: b)
+    private var packedGroups: [(title: String, lines: [PackLine])] {
+        Dictionary(grouping: packedRows, by: { title(for: grouping, line: $0) })
+            .map { (title: $0.key, lines: $0.value.sorted { a, b in
+                let ta = title(for: otherDimension, line: a)
+                let tb = title(for: otherDimension, line: b)
                 if ta.caseInsensitiveCompare(tb) != .orderedSame {
                     return ta.localizedCaseInsensitiveCompare(tb) == .orderedAscending
                 }
-                return a.item.localizedCaseInsensitiveCompare(b.item) == .orderedAscending
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }) }
             .sorted { subGroupBefore($0.title, $1.title) }
     }
@@ -212,7 +212,7 @@ struct PackingListView: View {
                 ContentUnavailableView {
                     Label("Nothing packed yet", systemImage: "bag")
                 } description: {
-                    Text("Add items per person, or apply a template.")
+                    Text("Add items for the group or for each person, or apply a template.")
                 } actions: {
                     Button("Add item") { addContext = PackingAddContext(person: nil, category: nil) }
                         .buttonStyle(HorizonPrimaryButtonStyle())
@@ -238,7 +238,7 @@ struct PackingListView: View {
                     Section {
                         ForEach(group.subgroups) { sub in
                             if sub.title != nil { subHeader(sub, in: group, color: groupColor) }
-                            ForEach(sub.items) { item in packingRow(item) }
+                            ForEach(sub.lines) { line in packingRow(line) }
                         }
                     } header: {
                         HStack(spacing: 6) {
@@ -247,8 +247,8 @@ struct PackingListView: View {
                             Spacer()
                             Button {
                                 addContext = PackingAddContext(
-                                    person: grouping == .person ? group.allItems.first?.memberID : personFilter,
-                                    category: grouping == .category ? group.allItems.first?.category : categoryFilter)
+                                    person: grouping == .person ? group.lines.first?.items[0].memberID : personFilter,
+                                    category: grouping == .category ? group.lines.first?.category : categoryFilter)
                             } label: {
                                 Image(systemName: "plus.circle").font(.subheadline)
                             }
@@ -299,12 +299,11 @@ struct PackingListView: View {
         }
         // Above the shell when the plan is (`opensSheetsAboveShell`): a fold keeps the draft (horizon#9).
         .foldSafeSheet(item: $addContext) { ctx in
-            PackingItemEditView(store: store, existing: nil, travelers: travelerMembers,
-                                defaultPerson: ctx.person, defaultCategory: ctx.category)
+            PackingItemEditView(store: store, trip: trip, existing: nil, defaultPerson: ctx.person,
+                                defaultCategory: ctx.category, defaultEach: ctx.each)
         }
         .foldSafeSheet(item: $editingItem) { item in
-            PackingItemEditView(store: store, existing: item, travelers: travelerMembers,
-                                defaultPerson: nil, defaultCategory: nil)
+            PackingItemEditView(store: store, trip: trip, existing: item)
         }
         .foldSafeSheet(isPresented: $showApplyTemplate) {
             ApplyTemplateSheet(store: store, travelerNames: trip.travelers ?? [])
@@ -313,8 +312,13 @@ struct PackingListView: View {
             SaveAsTemplateSheet(packing: store.packing)
         }
         .sheet(isPresented: $showManageCategories) { ManageCategoriesView(store: store) }
-        .confirmDelete(item: $deletingItem, title: { "Delete \($0.item)?" }) { item in
-            Task { await store.deletePacking(item) }
+        .confirmPackingDelete($deleting, store: store, members: family.members)
+        .alert("\(refusedMove?.item ?? "") is on each person's list", isPresented: Binding(
+            get: { refusedMove != nil }, set: { if !$0 { refusedMove = nil } }), presenting: refusedMove) { item in
+            Button("Who packs it") { editingItem = item }
+            Button("OK", role: .cancel) {}
+        } message: { _ in
+            Text("One person's copy can't move to someone else. Change who packs it instead.")
         }
     }
 
@@ -363,84 +367,104 @@ struct PackingListView: View {
         return grouping == .person ? .category : .person
     }
 
-    private func title(for dim: Grouping, item: PackingItem) -> String {
+    private func title(for dim: Grouping, line: PackLine) -> String {
         switch dim {
-        case .person: return item.memberID.flatMap { family.memberName(id: $0) } ?? "Everyone"
-        case .category: return item.category?.nilIfBlank ?? "Other"
+        case .person:
+            if showsLines, line.kind == .each { return PackingModel.eachPerson }
+            return line.items[0].memberID.flatMap { family.memberName(id: $0) } ?? PackingModel.shared
+        case .category: return line.category ?? "Other"
         }
     }
 
-    private func icon(for dim: Grouping, title: String, items: [PackingItem]) -> String {
+    private func icon(for dim: Grouping, title: String, lines: [PackLine]) -> String {
         switch dim {
-        case .person: return items.first?.memberID == nil ? "person.2.circle" : "person.circle"
+        case .person: return [PackingModel.shared, PackingModel.eachPerson].contains(title) ? "person.2.circle" : "person.circle"
         case .category: return trips.icon(forCategory: title)
         }
     }
 
-    /// Alphabetical, but the catch-all buckets ("Other" / "Everyone") sort last.
+    /// Alphabetical, but the catch-all buckets ("Other" / "Shared") sort last.
     private func subGroupBefore(_ a: String, _ b: String) -> Bool { PackingModel.groupBefore(a, b) }
 
     private var primaryGroups: [PackPrimaryGroup] {
-        Dictionary(grouping: unpackedItems, by: { title(for: grouping, item: $0) })
-            .map { pTitle, pItems -> PackPrimaryGroup in
+        Dictionary(grouping: unpackedRows, by: { title(for: grouping, line: $0) })
+            .map { pTitle, pLines -> PackPrimaryGroup in
                 let subgroups: [PackSubGroup]
                 if let sub = activeSub {
-                    subgroups = Dictionary(grouping: pItems, by: { title(for: sub, item: $0) })
-                        .map { sTitle, sItems in
+                    subgroups = Dictionary(grouping: pLines, by: { title(for: sub, line: $0) })
+                        .map { sTitle, sLines in
                             PackSubGroup(title: sTitle,
-                                         icon: icon(for: sub, title: sTitle, items: sItems),
-                                         items: sItems.sorted { $0.item < $1.item })
+                                         icon: icon(for: sub, title: sTitle, lines: sLines),
+                                         lines: sLines.sorted { $0.name < $1.name })
                         }
                         .sorted { subGroupBefore($0.title ?? "", $1.title ?? "") }
                 } else {
-                    subgroups = [PackSubGroup(title: nil, icon: nil, items: pItems.sorted { $0.item < $1.item })]
+                    subgroups = [PackSubGroup(title: nil, icon: nil, lines: pLines.sorted { $0.name < $1.name })]
                 }
                 return PackPrimaryGroup(title: pTitle,
-                                        icon: icon(for: grouping, title: pTitle, items: pItems),
+                                        icon: icon(for: grouping, title: pTitle, lines: pLines),
                                         subgroups: subgroups)
             }
             .sorted { subGroupBefore($0.title, $1.title) }
     }
 
-    /// A single packing item row with all its interactions (toggle, tap-to-edit,
+    /// One row — an item, or a whole Each person line — with all its interactions (toggle, tap-to-edit,
     /// drag + drop to regroup, long-press move menu, swipe-delete). Reused by the
     /// unpacked groups and the Packed section.
     @ViewBuilder
-    private func packingRow(_ item: PackingItem) -> some View {
-        PackingRow(item: item, icon: trips.icon(forCategory: item.category),
-                   subtitle: activeSub == nil ? subtitle(for: item) : nil,
-                   tapsViaCaller: true,
-                   onToggle: { Task { await store.togglePacking(item) } },
-                   onTap: { editingItem = item })
+    private func packingRow(_ line: PackLine) -> some View {
+        let item = line.items[0]
+        let wholeLine = showsLines && line.kind == .each
+        let delete = { deleting = PackingDeleteTarget(item, in: store.packing, onOneList: !wholeLine) }
+        Group {
+            if wholeLine {
+                PackLineRow(line: line, subtitle: activeSub == nil ? PackingModel.eachPerson : nil,
+                            tapsViaCaller: true, members: family.members,
+                            onToggle: { copy in Task { await store.togglePacking(copy) } },
+                            onTap: { editingItem = item })
+            } else {
+                PackingRow(item: item, icon: trips.icon(forCategory: item.category),
+                           subtitle: activeSub == nil ? subtitle(for: item) : nil,
+                           tickedBy: PackingModel.tickedByChild(item, members: family.members),
+                           tapsViaCaller: true,
+                           onToggle: { Task { await store.togglePacking(item) } },
+                           onTap: { editingItem = item })
+            }
+        }
         .onTapGesture { editingItem = item }
         .draggable(item.id.uuidString)
         .dropDestination(for: String.self) { ids, _ in
-            Task { await moveItems(ids, ontoItemLike: item) }
+            Task { await moveItems(ids, ontoItemLike: line) }
             return true
         }
         .contextMenu {
             Menu("Move to category") {
                 ForEach(categoryMoveChoices, id: \.self) { c in
-                    Button { Task { await setCategory(item, c) } } label: {
-                        Label(c, systemImage: (item.category?.nilIfBlank ?? "Other") == c ? "checkmark" : trips.icon(forCategory: c))
+                    Button { Task { await move(item, category: category(titled: c)) } } label: {
+                        Label(c, systemImage: (line.category ?? "Other") == c ? "checkmark" : trips.icon(forCategory: c))
                     }
                 }
             }
-            Menu("Move to person") {
-                Button { Task { await setPerson(item, nil) } } label: {
-                    Label("Everyone", systemImage: item.memberID == nil ? "checkmark" : "person.2")
-                }
-                ForEach(travelerMembers) { m in
-                    Button { Task { await setPerson(item, m.id) } } label: {
-                        Label(m.name, systemImage: item.memberID == m.id ? "checkmark" : "person")
+            if line.kind == .each {
+                // One copy can't be handed over; the editor changes who is on the line.
+                Button("Who packs it", systemImage: "person.2") { editingItem = item }
+            } else {
+                Menu("Move to person") {
+                    Button { Task { await move(item, member: .set(nil)) } } label: {
+                        Label(PackingModel.shared, systemImage: item.memberID == nil ? "checkmark" : "person.2")
+                    }
+                    ForEach(travelerMembers) { m in
+                        Button { Task { await move(item, member: .set(m.id)) } } label: {
+                            Label(m.name, systemImage: item.memberID == m.id ? "checkmark" : "person")
+                        }
                     }
                 }
             }
             Button("Edit", systemImage: "pencil") { editingItem = item }
-            Button("Delete", systemImage: "trash", role: .destructive) { deletingItem = item }
+            Button("Delete", systemImage: "trash", role: .destructive, action: delete)
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { deletingItem = item } label: {
+            Button(role: .destructive, action: delete) {
                 Label("Delete", systemImage: "trash")
             }
         }
@@ -450,12 +474,12 @@ struct PackingListView: View {
     /// items, sub-grouped by the primary group-by.
     @ViewBuilder
     private var packedSection: some View {
-        if !packedItems.isEmpty {
+        if !packedRows.isEmpty {
             Section {
                 if packedExpanded {
                     ForEach(packedGroups, id: \.title) { g in
                         packedSubHeader(g.title)
-                        ForEach(g.items) { packingRow($0) }
+                        ForEach(g.lines) { packingRow($0) }
                     }
                 }
             } header: {
@@ -465,7 +489,7 @@ struct PackingListView: View {
                             .font(.caption2.weight(.semibold))
                         Image(systemName: "checkmark.circle.fill").font(.footnote)
                         Text("Packed").font(.subheadline.weight(.semibold))
-                        Text("· \(packedItems.count)").font(.caption).opacity(0.7)
+                        Text("· \(packedRows.count)").font(.caption).opacity(0.7)
                         Spacer()
                     }
                     .foregroundStyle(.secondary)
@@ -500,8 +524,10 @@ struct PackingListView: View {
                 .textCase(.uppercase).kerning(0.4)
             Spacer()
             Button {
-                addContext = PackingAddContext(person: sub.items.first?.memberID,
-                                               category: sub.items.first?.category?.nilIfBlank)
+                let first = sub.lines.first
+                let each = showsLines && first?.kind == .each
+                addContext = PackingAddContext(person: each ? nil : first?.items[0].memberID,
+                                               category: first?.category, each: each)
             } label: {
                 Image(systemName: "plus.circle").font(.caption)
             }
@@ -527,7 +553,7 @@ struct PackingListView: View {
     private func subtitle(for item: PackingItem) -> String? {
         switch grouping {
         case .person: return item.category?.nilIfBlank
-        case .category: return item.memberID.flatMap { family.memberName(id: $0) } ?? "Everyone"
+        case .category: return item.memberID.flatMap { family.memberName(id: $0) } ?? PackingModel.shared
         }
     }
 }
@@ -540,6 +566,8 @@ struct PackingRow: View {
     let item: PackingItem
     let icon: String
     var subtitle: String? = nil
+    /// The child who ticked it, marked with their avatar.
+    var tickedBy: FamilyMember? = nil
     var tapsViaCaller = false
     let onToggle: () -> Void
     let onTap: () -> Void
@@ -559,14 +587,13 @@ struct PackingRow: View {
     private var label: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.item)
-                    .strikethrough(item.checked)
-                    .foregroundStyle(item.checked ? .secondary : FamilyPalette.ink)
+                PackingName(name: item.item, quantity: item.quantity, done: item.checked)
                 if let subtitle = subtitle?.nilIfBlank {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
+            if let tickedBy { ChildTickMark(child: tickedBy) }
             Image(systemName: icon).foregroundStyle(.secondary).font(.caption)
                 .accessibilityHidden(true)
         }
@@ -574,87 +601,6 @@ struct PackingRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(tapsViaCaller ? .isButton : [])
-    }
-}
-
-/// Add or edit a packing item; the person is chosen from the trip's travelers.
-struct PackingItemEditView: View {
-    let store: TripDetailStore
-    let existing: PackingItem?
-    let travelers: [FamilyMember]
-    var defaultPerson: UUID?
-    var defaultCategory: String?
-
-    @Environment(FamilyStore.self) private var family
-    @Environment(TripsStore.self) private var trips
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var memberID: UUID?
-    @State private var item = ""
-    @State private var categoryText = ""
-    @State private var pendingIcon = "shippingbox"
-    @State private var showIconPicker = false
-    @State private var isSaving = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Picker("For", selection: $memberID) {
-                    Text("Everyone").tag(UUID?.none)
-                    ForEach(travelers) { Text($0.name).tag(UUID?.some($0.id)) }
-                }
-                TextField("Item", text: $item)
-                Section("Category") {
-                    ComboField(
-                        placeholder: "Search or add a category",
-                        text: $categoryText,
-                        options: trips.packingCategories.map { .init(id: $0.id.uuidString, name: $0.name, icon: $0.icon) },
-                        onAdd: { _ in showIconPicker = true })
-                }
-            }
-            .navigationTitle(existing == nil ? "Add Item" : "Edit Item")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.horizonToolbarLabel() }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isSaving {
-                        ProgressView()
-                    } else {
-                        Button("Save") { Task { await save() } }
-                            .disabled(item.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-            }
-            .interactiveDismissDisabled(isSaving)
-            .onAppear {
-                if let e = existing {
-                    memberID = e.memberID; item = e.item; categoryText = e.category ?? ""
-                } else {
-                    // Default to the active person filter, else "Everyone".
-                    memberID = defaultPerson
-                    categoryText = defaultCategory ?? ""
-                }
-            }
-            .sheet(isPresented: $showIconPicker) {
-                IconPicker(current: pendingIcon) { icon in
-                    pendingIcon = icon
-                    if let fid = family.familyID {
-                        Task { await trips.createPackingCategory(familyID: fid, name: categoryText, icon: icon) }
-                    }
-                }
-            }
-        }
-    }
-
-    private func save() async {
-        // memberID may be nil — that means "Everyone" (shared), which is valid.
-        let updated = PackingItem(id: existing?.id ?? UUID(), tripID: store.tripID, memberID: memberID,
-                                  item: item.trimmingCharacters(in: .whitespaces),
-                                  checked: existing?.checked ?? false,
-                                  category: categoryText.nilIfBlank)
-        // Stay open on failure: the store reported it through ActionErrors.
-        // A failed save brings Save back (no stuck spinner); success dismisses.
-        if await SaveFlow.run(setSaving: { isSaving = $0 }, { await store.savePacking(updated) }) { dismiss() }
     }
 }
 

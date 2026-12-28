@@ -161,10 +161,20 @@ final class StoredSessionWatch {
 /// so it never gets the sign-in form (horizon#16).
 enum RootScreen: Equatable {
     case app, restoring, offline, signIn
+    /// Signed in, but the role isn't known yet: a spinner or a retry, never the full app.
+    case resolvingAccess
+    /// A family member who is not an admin (a child): their packing lists only.
+    case limited
 
-    static func decide(signedIn: Bool, authResolved: Bool, storedSessionUnavailable: Bool,
+    static func decide(signedIn: Bool, access: HorizonAccess, authResolved: Bool, storedSessionUnavailable: Bool,
                        hadStoredSessionAtLaunch: Bool) -> RootScreen {
-        if signedIn { return .app }
+        if signedIn {
+            switch access {
+            case .full:    return .app
+            case .limited: return .limited
+            case .unknown: return .resolvingAccess
+            }
+        }
         if storedSessionUnavailable { return .offline }
         // The launch read can spend a while retrying the refresh before it reports.
         if !authResolved && hadStoredSessionAtLaunch { return .restoring }

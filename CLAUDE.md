@@ -222,7 +222,7 @@ Carousel writes the full RichBlocks format into the same column. Traps:
 
 A NEW `fam_trip_packing` row gets its Orbit task from `TripDetailStore.requestPackingTasks`
 (RPC `fam_horizon_packing_create_tasks`, family migration `20261207070000`), called only for
-ids that were not already in `packing` (savePacking, applyTemplate, copyReusableItems; 500 per
+ids that were not already in `packing` (savePacking, addPackingLine, applyTemplate, copyReusableItems; 500 per
 call). **PENDING: `20261207070000` is not applied yet, so neither the RPC nor the cron exists and
 new items get no task.** Failure is logged, never shown: the cron `fam-packing-sweep` (every 5 min, rows 3 min
 to 24 h old) retries, and the app must work while the RPC does not exist. Only
@@ -230,6 +230,27 @@ to 24 h old) retries, and the app must work while the RPC does not exist. Only
 **Never add an AFTER INSERT trigger for this.** Orbit writes the row and its mirror in TWO
 requests (row first, then `tm_task_trip_mirror`); a trigger fires between them, creates a
 second task, and Orbit's mirror insert then collides. The sweep adopts Orbit's task instead.
+
+## Packing lines: Shared / Each person / one person (2026-12-27)
+
+`20261227190000_horizon_packing_each_quantity` (live version `20261228070859`) and `20261227191000`, covers
+readable by the family (live version `20261228070912`), ARE applied. Probe: `supabase/tests/packing_each_probe.sql`; rollbacks in `supabase/migrations/_rollback/`.
+- One row per person stays the model. `pack_group` links the copies of an Each person item; `member_id` null with no
+  group is Shared. Use `PackingModel.lines`, never a name match.
+- **Quantity and `pack_group` are always encoded** (explicit null group); **`checked_by` / `checked_at` never** (the
+  database stamps them, an upsert would overwrite the stamp).
+- Renaming or reassigning ONE copy takes it out of its line (trigger, mirrored by `detachedIfChanged`). Edit a whole line
+  only with `setPackingLine`; build an edited row from the existing one, or its quantity and link are lost.
+- Spread an item with `strictTravelers`, never `travelers` (that one falls back to the whole family).
+- `savePacking` on an existing row PATCHes only the changed fields (`PackingPatch`), never `checked` or `pack_group`: the
+  row on screen may be older than a child's tick. An explicit null clears the person or category.
+- `setPackingLine` sends every copy's id (`PackingModel.allLineIDs`). A drag or menu move goes through `PackingModel.move`,
+  which refuses to hand one person's copy to someone else.
+- **Only an admin gets the app** (`HorizonAccess`): any other role gets `MyPackingView`, fed by the `fam_horizon_my_packing*`
+  and `fam_horizon_packing_tick` functions. A new load, intent, widget or Spotlight publisher must check for full access.
+  Demo: `-HorizonDemo -HorizonDemoRole child` (one trip) or `child-trips`.
+- All packing inserts go through `PackingWrites`, which retries without the new columns on a server that lacks them.
+- Ticks go through `fam_carousel_set_packing_checked`, so the linked Orbit task follows.
 
 ## Never put a `PhotosPicker` inside a `Menu`
 

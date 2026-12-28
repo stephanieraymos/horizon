@@ -108,14 +108,15 @@ struct BookingFacts: Equatable {
     static func whenText(start: Date?, end: Date?, calendar: Calendar = .current,
                          locale: Locale = .current) -> String? {
         guard let start else { return nil }
-        var full = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
-        var timeOnly = Date.FormatStyle.dateTime.hour().minute()
-        full.calendar = calendar; full.locale = locale
-        timeOnly.calendar = calendar; timeOnly.locale = locale
-        let s = start.formatted(full)
+        let s = BookingTime.text(start, calendar: calendar, locale: locale)
         guard let end else { return s }
-        let e = calendar.isDate(start, inSameDayAs: end) ? end.formatted(timeOnly) : end.formatted(full)
-        return "\(s) → \(e)"
+        guard calendar.isDate(start, inSameDayAs: end) else {
+            return "\(s) → \(BookingTime.text(end, calendar: calendar, locale: locale))"
+        }
+        guard BookingTime.hasTime(end, calendar: calendar) else { return s }
+        let timeOnly = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .hour().minute()
+        return "\(s) → \(end.formatted(timeOnly))"
     }
 
     /// The F2 phrase for the booking's start ("Today", "in 3 days", "Day 2 of 4"); nil when undated.

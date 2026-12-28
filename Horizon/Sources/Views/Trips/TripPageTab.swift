@@ -102,8 +102,8 @@ struct TripTabRail: View {
 }
 
 extension View {
-    /// Keeps a horizontal scroller out from under the unfolded Duo's trailing strip, where the tab
-    /// icons float: a scroll view draws past its frame into the safe area. No change anywhere else.
+    /// Keeps a horizontal scroller out from under the Duo's trailing strip (folded or unfolded), where
+    /// the toolbar and tab icons float: a scroll view draws past its frame into the safe area. No change anywhere else.
     @ViewBuilder func clippedBesideVerticalBar() -> some View {
         if #available(iOS 27.1, *) { modifier(ClipBesideVerticalBar()) } else { self }
     }
@@ -112,10 +112,9 @@ extension View {
 @available(iOS 27.1, *)
 private struct ClipBesideVerticalBar: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var verticalEdge
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     func body(content: Content) -> some View {
         // The shape changes, not the view tree, so a fold keeps the scroller and its position.
-        content.clipShape(Rectangle().inset(by: verticalEdge != nil && horizontalSizeClass == .regular ? 0 : -1000))
+        content.clipShape(Rectangle().inset(by: verticalEdge != nil ? 0 : -1000))
     }
 }

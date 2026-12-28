@@ -680,14 +680,14 @@ final class TripDetailStore {
         var desired: [(date: Date, activity: ItineraryActivity)] = []
         if let start = r.startAt {
             desired.append((cal.startOfDay(for: start),
-                ItineraryActivity(time: Self.clockFormatter.string(from: start),
+                ItineraryActivity(time: BookingTime.hasTime(start) ? Self.clockFormatter.string(from: start) : nil,
                                   title: "\(r.type.startLabel): \(r.title)",
                                   locationName: r.address?.nilIfBlank,
                                   reservationID: r.id)))
         }
         if let end = r.endAt {
             desired.append((cal.startOfDay(for: end),
-                ItineraryActivity(time: Self.clockFormatter.string(from: end),
+                ItineraryActivity(time: BookingTime.hasTime(end) ? Self.clockFormatter.string(from: end) : nil,
                                   title: "\(r.type.endLabel): \(r.title)",
                                   locationName: r.address?.nilIfBlank,
                                   reservationID: r.id)))

@@ -140,4 +140,18 @@ final class BookingGroupingTests: XCTestCase {
         XCTAssertEqual(BookingFacts.directionsURL(for: r)?.absoluteString, "https://maps.apple.com/?q=Stored")
         XCTAssertNil(BookingFacts.directionsURL(for: booking("Y")))
     }
+
+    // MARK: no time (stored as local midnight)
+
+    func testBookingWithoutATimeShowsTheDateOnly() {
+        let us = Locale(identifier: "en_US_POSIX")
+        XCTAssertFalse(BookingTime.hasTime(day(14, 0), calendar: cal))
+        XCTAssertTrue(BookingTime.hasTime(day(14), calendar: cal))
+        XCTAssertEqual(BookingFacts.whenText(start: day(14, 0), end: nil, calendar: cal, locale: us), "Jul 14")
+        XCTAssertEqual(BookingFacts.whenText(start: day(14, 0), end: day(14, 0), calendar: cal, locale: us), "Jul 14")
+        XCTAssertEqual(BookingFacts.whenText(start: day(14, 0), end: day(16, 0), calendar: cal, locale: us),
+                       "Jul 14 → Jul 16")
+        XCTAssertFalse(BookingTime.text(day(14, 0), weekday: true, calendar: cal, locale: us).contains(":"))
+        XCTAssertTrue(BookingTime.text(day(14), calendar: cal, locale: us).contains("3:00"))
+    }
 }
